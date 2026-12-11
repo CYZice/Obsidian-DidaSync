@@ -4123,6 +4123,25 @@ label+.dida-project-select {
     white-space: nowrap;
 }
 
+/* 时间段视图：父任务上的子任务折叠按钮 */
+.dida-time-block-child-count {
+    flex-shrink: 0;
+    margin-left: 6px;
+    font-size: 10px;
+    line-height: 1;
+}
+
+/* 时间段视图：子任务缩进与层级标记（缩进量按层级由脚本写入行内样式） */
+.dida-time-block-all-day.dida-time-block-subtask,
+.dida-time-block-task.dida-time-block-subtask {
+    border-left: 2px solid rgb(0 0 0 / 14%);
+}
+
+.theme-dark .dida-time-block-all-day.dida-time-block-subtask,
+.theme-dark .dida-time-block-task.dida-time-block-subtask {
+    border-left-color: rgb(255 255 255 / 22%);
+}
+
 .dida-time-block-all-day .dida-task-delete {
     margin-right: 2px;
     opacity: 0;
