@@ -1994,7 +1994,26 @@
 }
 
 .dida-task-detail-date {
+    color: var(--text-muted);
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--background-modifier-hover);
+}
+
+.dida-task-detail-date:hover {
+    color: var(--text-accent);
+    background: color-mix(in srgb, var(--text-accent) 12%, transparent);
+}
+
+.dida-task-detail-date.is-empty {
     color: var(--text-faint);
+    background: transparent;
+    border: 1px dashed var(--background-modifier-border);
+}
+
+.dida-task-detail-date.is-empty:hover {
+    color: var(--text-accent);
+    border-color: var(--text-accent);
 }
 
 .dida-task-detail-footer .dida-task-jump-btn {

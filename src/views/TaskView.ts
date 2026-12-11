@@ -4512,15 +4512,19 @@ export class TaskView extends ItemView {
             const footer = details.createDiv("dida-task-detail-footer");
             const projectSpan = footer.createEl("span", { cls: "dida-task-detail-project" });
             setTextWithIcon(projectSpan, this.plugin.getProjectDisplayName(currentTask.projectName || INBOX_PROJECT_NAME), "folder");
+            const dateChip = footer.createEl("span", { cls: "dida-task-detail-date dida-clickable-date" });
+            dateChip.title = this.t("timeline.setDueDate");
             const dueValue = currentTask.dueDate || currentTask.startDate;
-            if (dueValue) {
-                const dueDate = new Date(dueValue);
-                if (!Number.isNaN(dueDate.getTime())) {
-                    const dateLabel = currentTask.isAllDay
-                        ? this.t("schedule.allDay")
-                        : `${dueDate.getMonth() + 1}/${dueDate.getDate()}`;
-                    footer.createEl("span", { cls: "dida-task-detail-date", text: dateLabel });
-                }
+            const dueDate = dueValue ? new Date(dueValue) : null;
+            const hasValidDue = !!dueDate && !Number.isNaN(dueDate.getTime());
+            if (hasValidDue && dueDate) {
+                const timeLabel = `${String(dueDate.getHours()).padStart(2, "0")}:${String(dueDate.getMinutes()).padStart(2, "0")}`;
+                dateChip.textContent = currentTask.isAllDay
+                    ? `${dueDate.getMonth() + 1}/${dueDate.getDate()} · ${this.t("schedule.allDay")}`
+                    : `${dueDate.getMonth() + 1}/${dueDate.getDate()} ${timeLabel}`;
+            } else {
+                dateChip.textContent = this.t("taskView.setDate");
+                dateChip.addClass("is-empty");
             }
 
             if (currentTask.didaId) {
@@ -4564,6 +4568,17 @@ export class TaskView extends ItemView {
                 const mainRow = taskItem.querySelector(".dida-task-main-row");
                 const titleEl = mainRow?.querySelector(".dida-task-title, .dida-task-completed");
                 if (titleEl) this.renderTaskTitleContent(titleEl as HTMLElement, nextTitle);
+            };
+
+            // 详情里的日期：点开日期/时间选择器，先落盘当前编辑内容
+            dateChip.onclick = async (e) => {
+                e.stopPropagation();
+                await flushDetails();
+                const liveIndex = this.resolveTaskOriginalIndex(currentTask);
+                if (liveIndex === -1) return;
+                new DatePickerModal(this.app, currentTask.startDate || currentTask.dueDate || null, async (date, isAllDay, endDate, repeatFlag) => {
+                    await this.updateTaskSchedule(liveIndex, date, isAllDay, endDate, repeatFlag);
+                }, dateChip, this.plugin, liveIndex, { popupClass: "dida-sidebar-date-popup" }).open();
             };
 
             // 滴答式自动保存：失焦即保存，不再需要“保存”按钮
