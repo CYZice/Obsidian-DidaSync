@@ -4123,6 +4123,27 @@ label+.dida-project-select {
     white-space: nowrap;
 }
 
+/* 时间段视图：父任务上的子任务折叠按钮 */
+.dida-time-block-child-count {
+    flex-shrink: 0;
+    margin-left: 6px;
+    font-size: 11px;
+    line-height: 1;
+}
+
+/* 时间段视图：左侧层级竖线与阴影，父任务和子任务一致（缩进量由脚本写入行内样式） */
+.dida-time-block-all-day,
+.dida-time-block-all-day.dida-time-block-subtask,
+.dida-time-block-task.dida-time-block-subtask {
+    border-left: 2px solid rgb(0 0 0 / 14%);
+}
+
+.theme-dark .dida-time-block-all-day,
+.theme-dark .dida-time-block-all-day.dida-time-block-subtask,
+.theme-dark .dida-time-block-task.dida-time-block-subtask {
+    border-left-color: rgb(255 255 255 / 22%);
+}
+
 .dida-time-block-all-day .dida-task-delete {
     margin-right: 2px;
     opacity: 0;
@@ -5898,4 +5919,102 @@ label+.dida-project-select {
     font-size: var(--font-small);
     margin-top: 0.2em;
     overflow-wrap: anywhere;
+}
+
+/* 状态栏条目：沿用 Obsidian 原生状态栏的悬停胶囊样式 */
+.dida-status-bar-item {
+    cursor: pointer;
+    color: var(--text-muted);
+    border-radius: var(--radius-s);
+    padding: 0 var(--size-2-2);
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.dida-status-bar-item:hover {
+    color: var(--text-normal);
+    background-color: var(--background-modifier-hover);
+}
+
+.dida-status-bar-item.is-warning {
+    color: var(--text-error);
+    font-weight: 600;
+}
+
+.dida-status-bar-item.is-warning:hover {
+    color: var(--text-error);
+    background-color: color-mix(in srgb, var(--text-error) 12%, transparent);
+}
+
+/* ── 时间段视图：全天任务行统一尺寸（覆盖上面重复定义的旧规则）──────────────── */
+.dida-time-block-item.dida-time-block-all-day {
+    min-height: 34px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    box-sizing: border-box;
+    gap: 6px;
+}
+
+.dida-time-block-all-day .dida-task-title,
+.dida-time-block-all-day .dida-task-completed,
+.dida-time-block-item .dida-task-completed {
+    font-size: 13px;
+    line-height: 1.35;
+    font-weight: 600;
+}
+
+.dida-time-block-all-day .dida-time-block-parent-label {
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.dida-time-block-all-day .dida-task-due-date {
+    font-size: 11px;
+    padding: 3px 7px;
+    line-height: 1;
+}
+
+.dida-time-block-all-day .dida-time-block-child-count {
+    font-size: 11px;
+    min-height: 20px;
+}
+
+/* ── 时间段视图：复选框按优先级着色，并保证在彩色底上有足够对比度 ─────────── */
+.dida-time-block-all-day input[type="checkbox"].dida-priority-high,
+.dida-time-block-task-content input[type="checkbox"].dida-priority-high {
+    border-color: #b3261e !important;
+}
+
+.dida-time-block-all-day input[type="checkbox"].dida-priority-medium,
+.dida-time-block-task-content input[type="checkbox"].dida-priority-medium {
+    border-color: #9a6a00 !important;
+}
+
+.dida-time-block-all-day input[type="checkbox"].dida-priority-low,
+.dida-time-block-task-content input[type="checkbox"].dida-priority-low {
+    border-color: #2c5f9e !important;
+}
+
+.dida-time-block-all-day input[type="checkbox"]:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low),
+.dida-time-block-task-content input[type="checkbox"]:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low) {
+    border-color: rgb(0 0 0 / 45%) !important;
+}
+
+.theme-dark .dida-time-block-all-day input[type="checkbox"].dida-priority-high,
+.theme-dark .dida-time-block-task-content input[type="checkbox"].dida-priority-high {
+    border-color: #f08b8b !important;
+}
+
+.theme-dark .dida-time-block-all-day input[type="checkbox"].dida-priority-medium,
+.theme-dark .dida-time-block-task-content input[type="checkbox"].dida-priority-medium {
+    border-color: #f0c070 !important;
+}
+
+.theme-dark .dida-time-block-all-day input[type="checkbox"].dida-priority-low,
+.theme-dark .dida-time-block-task-content input[type="checkbox"].dida-priority-low {
+    border-color: #8ab4f0 !important;
+}
+
+.theme-dark .dida-time-block-all-day input[type="checkbox"]:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low),
+.theme-dark .dida-time-block-task-content input[type="checkbox"]:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low) {
+    border-color: rgb(255 255 255 / 55%) !important;
 }
