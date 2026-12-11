@@ -823,9 +823,26 @@ export class TimelineViewModal {
             const dueDate = dueValue ? new Date(dueValue) : null;
             if (dueDate && !Number.isNaN(dueDate.getTime())) {
                 const timeLabel = `${String(dueDate.getHours()).padStart(2, "0")}:${String(dueDate.getMinutes()).padStart(2, "0")}`;
+                const dayStart = new Date();
+                dayStart.setHours(0, 0, 0, 0);
+                const compareDay = new Date(dueDate);
+                compareDay.setHours(0, 0, 0, 0);
+                const diffDays = Math.round((compareDay.getTime() - dayStart.getTime()) / 86400000);
+                const dayLabel = diffDays === 0
+                    ? this.plugin.t("taskView.dueToday")
+                    : diffDays === 1
+                        ? this.plugin.t("taskView.dueTomorrow")
+                        : diffDays === -1
+                            ? this.plugin.t("taskView.dueYesterday")
+                            : `${dueDate.getMonth() + 1}/${dueDate.getDate()}`;
                 dateChip.textContent = currentTask.isAllDay
-                    ? `${dueDate.getMonth() + 1}/${dueDate.getDate()} · ${this.plugin.t("schedule.allDay")}`
-                    : `${dueDate.getMonth() + 1}/${dueDate.getDate()} ${timeLabel}`;
+                    ? `${dayLabel} · ${this.plugin.t("schedule.allDay")}`
+                    : `${dayLabel} ${timeLabel}`;
+                if (currentTask.status !== 2 && compareDay.getTime() < dayStart.getTime()) {
+                    dateChip.addClass("overdue");
+                } else if (compareDay.getTime() === dayStart.getTime()) {
+                    dateChip.addClass("today");
+                }
             } else {
                 dateChip.textContent = this.plugin.t("taskView.setDate");
                 dateChip.addClass("is-empty");

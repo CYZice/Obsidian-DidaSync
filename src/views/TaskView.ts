@@ -4519,9 +4519,19 @@ export class TaskView extends ItemView {
             const hasValidDue = !!dueDate && !Number.isNaN(dueDate.getTime());
             if (hasValidDue && dueDate) {
                 const timeLabel = `${String(dueDate.getHours()).padStart(2, "0")}:${String(dueDate.getMinutes()).padStart(2, "0")}`;
+                const dayLabel = this.formatTaskRowDateLabel(dueValue);
                 dateChip.textContent = currentTask.isAllDay
-                    ? `${dueDate.getMonth() + 1}/${dueDate.getDate()} · ${this.t("schedule.allDay")}`
-                    : `${dueDate.getMonth() + 1}/${dueDate.getDate()} ${timeLabel}`;
+                    ? `${dayLabel} · ${this.t("schedule.allDay")}`
+                    : `${dayLabel} ${timeLabel}`;
+                const todayStart = new Date();
+                todayStart.setHours(0, 0, 0, 0);
+                const compareDay = new Date(dueDate);
+                compareDay.setHours(0, 0, 0, 0);
+                if (currentTask.status !== 2 && compareDay.getTime() < todayStart.getTime()) {
+                    dateChip.addClass("overdue");
+                } else if (compareDay.getTime() === todayStart.getTime()) {
+                    dateChip.addClass("today");
+                }
             } else {
                 dateChip.textContent = this.t("taskView.setDate");
                 dateChip.addClass("is-empty");

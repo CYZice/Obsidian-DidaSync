@@ -2005,6 +2005,21 @@
     background: color-mix(in srgb, var(--text-accent) 12%, transparent);
 }
 
+.dida-task-detail-date.today {
+    color: var(--text-accent);
+    background: color-mix(in srgb, var(--text-accent) 12%, transparent);
+}
+
+.dida-task-detail-date.overdue {
+    color: var(--text-error);
+    background: color-mix(in srgb, var(--text-error) 12%, transparent);
+}
+
+.dida-task-detail-date.overdue:hover {
+    color: var(--text-error);
+    background: color-mix(in srgb, var(--text-error) 20%, transparent);
+}
+
 .dida-task-detail-date.is-empty {
     color: var(--text-faint);
     background: transparent;
