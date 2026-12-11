@@ -1362,6 +1362,12 @@
 
 .dida-task-item {
     background: transparent;
+    border-radius: 8px;
+    transition: background-color 0.15s ease;
+}
+
+.dida-task-item:hover {
+    background-color: var(--background-modifier-hover);
 }
 
 .dida-task-tree-item {
@@ -1392,7 +1398,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
     width: 100%;
+    min-height: 36px;
+    padding-right: 4px;
 }
 
 /* 左侧内容容器（复选框 + 标题） */
@@ -1785,10 +1794,11 @@
 /* 可点击的任务标题样式 */
 .dida-task-title-clickable {
     cursor: pointer;
-    padding: 4px 4px;
-    border-radius: 4px;
+    padding: 6px 4px;
+    border-radius: 6px;
     font-size: 14px;
-    transition: background-color 0.2s ease;
+    line-height: 1.4;
+    transition: color 0.15s ease;
     flex-grow: 1;
     flex-shrink: 1;
     min-width: 0;
@@ -1800,18 +1810,198 @@
 }
 
 .dida-task-title-clickable:hover {
-    background-color: var(--background-modifier-hover);
+    background-color: transparent;
 }
 
-/* 任务详情下拉区域样式 */
+/* 任务详情下拉区域样式（对齐滴答清单的详情面板） */
 .dida-task-details {
-    padding-top: 6px;
+    margin: 4px 0 8px;
+    padding: 12px 14px 10px;
     background: var(--background-primary);
     border: 1px solid var(--background-modifier-border);
-    border-radius: 6px;
-    animation: slideDown 0.3s ease-out;
+    border-radius: 10px;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 6%);
+    animation: slideDown 0.18s ease-out;
     width: 100%;
     box-sizing: border-box;
+}
+
+.dida-task-detail-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.dida-task-detail-title-input {
+    width: 100%;
+    min-width: 0;
+    min-height: 24px;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    padding: 2px 0;
+    color: var(--text-normal);
+    resize: none;
+    overflow: hidden;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.dida-task-detail-title-input:focus,
+.dida-task-detail-title-input:focus-visible {
+    border: none !important;
+    box-shadow: none !important;
+    outline: none;
+}
+
+.dida-task-detail-check-items {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 2px 0 4px;
+}
+
+.dida-check-items-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.dida-task-details .dida-check-items-list {
+    margin-top: 0;
+}
+
+.dida-task-detail-check-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 0;
+}
+
+.dida-task-detail-check-item input[type="checkbox"] {
+    border-radius: 50%;
+    transform: scale(0.85);
+    flex-shrink: 0;
+}
+
+.dida-task-detail-check-input {
+    flex: 1;
+    min-width: 0;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-size: 13px;
+    padding: 2px 0;
+    color: var(--text-normal);
+}
+
+.dida-task-detail-check-input:focus,
+.dida-task-detail-check-input:focus-visible {
+    box-shadow: none !important;
+    outline: none;
+}
+
+.dida-task-detail-check-delete {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+}
+
+.dida-task-detail-check-item:hover .dida-task-detail-check-delete {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.dida-task-detail-add-check {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: transparent !important;
+    box-shadow: none !important;
+    border: none !important;
+    color: var(--text-muted);
+    font-size: 12px;
+    padding: 2px 2px;
+    cursor: pointer;
+    height: auto;
+}
+
+.dida-task-detail-add-check:hover {
+    background: transparent !important;
+    color: var(--text-accent);
+}
+
+.dida-task-detail-add-check svg {
+    width: 12px;
+    height: 12px;
+}
+
+.dida-task-detail-content {
+    margin: 6px 0 8px;
+}
+
+.dida-task-detail-textarea {
+    width: 100%;
+    min-height: 64px;
+    resize: none;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 2px 0;
+    color: var(--text-normal);
+    overflow: hidden;
+}
+
+.dida-task-detail-textarea:focus,
+.dida-task-detail-textarea:focus-visible {
+    box-shadow: none !important;
+    outline: none;
+}
+
+.dida-task-detail-footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid var(--background-modifier-border);
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.dida-task-detail-project {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dida-task-detail-project svg {
+    width: 12px;
+    height: 12px;
+}
+
+.dida-task-detail-date {
+    color: var(--text-faint);
+}
+
+.dida-task-detail-footer .dida-task-jump-btn {
+    margin-left: auto;
+    height: auto;
+    padding: 0;
+    font-size: 12px;
 }
 
 /* 时间线任务项中的任务详情容器样式 */
@@ -1995,24 +2185,26 @@
 
 .dida-task-due-date {
     font-size: 11px;
-    opacity: 0.6;
-    padding: 2px 2px;
-    border-radius: 3px;
+    opacity: 0.7;
+    padding: 2px 6px;
+    border-radius: 4px;
     flex-shrink: 0;
-    min-width: 35px;
+    min-width: 32px;
     text-align: center;
     font-weight: 500;
+    white-space: nowrap;
 }
 
 .dida-task-due-date.today {
     color: var(--text-accent);
-    background: var(--background-modifier-active-hover);
+    background: color-mix(in srgb, var(--text-accent) 12%, transparent);
     opacity: 1;
 }
 
 .dida-task-due-date.overdue {
-    background: transparent;
-    color: red;
+    background: color-mix(in srgb, var(--text-error) 12%, transparent);
+    color: var(--text-error);
+    opacity: 1;
 }
 
 .dida-task-due-date:empty {
@@ -4121,6 +4313,25 @@ label+.dida-project-select {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* 时间段视图：父任务上的子任务折叠按钮 */
+.dida-time-block-child-count {
+    flex-shrink: 0;
+    margin-left: 6px;
+    font-size: 10px;
+    line-height: 1;
+}
+
+/* 时间段视图：子任务缩进与层级标记（缩进量按层级由脚本写入行内样式） */
+.dida-time-block-all-day.dida-time-block-subtask,
+.dida-time-block-task.dida-time-block-subtask {
+    border-left: 2px solid rgb(0 0 0 / 14%);
+}
+
+.theme-dark .dida-time-block-all-day.dida-time-block-subtask,
+.theme-dark .dida-time-block-task.dida-time-block-subtask {
+    border-left-color: rgb(255 255 255 / 22%);
 }
 
 .dida-time-block-all-day .dida-task-delete {

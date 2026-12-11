@@ -66,8 +66,8 @@ export function isAllDayTimeGridTask(task: TimeGridTaskLike): boolean {
     return !isNaN(dueDate.getTime()) && dueDate.getHours() === 0 && dueDate.getMinutes() === 0;
 }
 
+// 子任务同样按自己的日期/时间归入时间段网格，是否显示由调用方决定（父任务折叠时隐藏）。
 export function taskBelongsToTimeGridDate(task: TimeGridTaskLike, gridDate: Date, startHour: number): boolean {
-    if (task.parentId) return false;
     const taskDateValue = task.startDate || task.dueDate;
     if (!taskDateValue) return false;
     const taskDate = new Date(taskDateValue);
