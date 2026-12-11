@@ -1865,6 +1865,7 @@ export default class DidaSyncPlugin extends Plugin {
         if (Platform.isMobile) return;
         if (!this.statusBarItem) {
             this.statusBarItem = this.addStatusBarItem();
+            this.statusBarItem.addClass("dida-status-bar-item");
             this.updateStatusBar(this.t("status.disconnected"));
             this.statusBarItem.addEventListener("click", () => {
                 if (this.settings.accessToken) {
@@ -1888,6 +1889,14 @@ export default class DidaSyncPlugin extends Plugin {
                     displayText = this.t("status.offline");
                 }
             } catch (e) { }
+            const warningStates = [
+                this.t("status.partialFailure"),
+                this.t("notice.syncFailedShort"),
+                this.t("status.offline"),
+                this.t("status.syncTimeout")
+            ];
+            this.statusBarItem.toggleClass("is-warning", warningStates.includes(text));
+            this.statusBarItem.setAttribute("aria-label", displayText);
             this.statusBarItem.setText(this.t("status.bar", { text: displayText }));
         }
     }
