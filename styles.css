@@ -6302,3 +6302,18 @@ label+.dida-project-select {
     height: 14px;
     display: block;
 }
+
+/* 时间段视图：吸顶抬头必须盖住时间数字 / 当前时间线 / 任务块，避免被覆盖 */
+.dida-task-header {
+    z-index: 100 !important;
+}
+
+/* 详情面板的多行/单行输入框：显式去掉系统/主题带来的圆角。
+   这些控件是透明无边框的，移动端若被加上圆角，配合 overflow:hidden 会把内容按圆角裁切 */
+.dida-task-detail-title-input,
+.dida-task-detail-check-input,
+.dida-task-detail-textarea {
+    border-radius: 0 !important;
+    -webkit-appearance: none;
+    appearance: none;
+}
