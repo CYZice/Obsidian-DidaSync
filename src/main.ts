@@ -27,6 +27,7 @@ import { buildCompletedTaskCacheSegment, fetchCompletedTasksByRange, filterCompl
 import { CompletedTaskCacheSegment, CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRunSource, DidaProject, DidaSyncSettings, DidaTask, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, ProjectCatalogEntry, SyncResult, TaskScheduleInput } from './types';
 import { applyParsedLineToTask, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, parseTaskLine, TaskLineMetadata } from './taskLineFormat';
 import { normalizeDidaTaskCollapsedStates } from './taskTree';
+import { buildCompletedTaskNode, DIDASYNC_TASK_COMPLETED_EVENT, DIDASYNC_TASK_UNCOMPLETED_EVENT, DidaTaskCompletedEvent, DidaTaskUncompletedEvent } from './eventOut';
 import { ensureTaskCompletedTime, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes } from './utils';
 import { DidaTimeBlockView, TIME_BLOCK_VIEW_TYPE } from './views/DidaTimeBlockView';
 import { TaskActionMenu } from './views/TaskActionMenu';
@@ -1645,6 +1646,7 @@ export default class DidaSyncPlugin extends Plugin {
 
         this.removeCompletedTaskCache(task);
         await this.saveSettings();
+        this.emitTaskUncompletedEvent(restoredTask);
         this.refreshTaskView();
         new Notice(this.t("notice.taskRestored"));
         return restoredTask;
@@ -2422,6 +2424,7 @@ export default class DidaSyncPlugin extends Plugin {
     async toggleTask(index: number) {
         const task = this.settings.tasks[index];
         if (task) {
+            const wasCompleted = task.status === 2;
             if (task.status === 2) {
                 task.status = 0;
                 task.completedTime = null;
@@ -2453,6 +2456,19 @@ export default class DidaSyncPlugin extends Plugin {
                         }
                     }
                 }
+            }
+
+            // Broadcast the local completion so other plugins (e.g. the Done
+            // list mover) can mirror it. Sub-tasks are included in the payload,
+            // so they are not broadcast individually.
+            if (wasCompleted) {
+                this.emitTaskUncompletedEvent(task);
+            } else if (task.status === 2) {
+                this.emitTaskCompletedEvent(task, {
+                    origin: "local",
+                    completedTime: task.completedTime || null,
+                    completionTimeKnown: true
+                });
             }
 
             await this.saveSettings();
@@ -2488,6 +2504,63 @@ export default class DidaSyncPlugin extends Plugin {
                     }
                 }, 500);
             }
+        }
+    }
+
+    /** Broadcasts a completed task so integration plugins can mirror it. */
+    emitTaskCompletedEvent(task: DidaTask, options: { origin: "local" | "remote"; completedTime?: string | null; completionTimeKnown: boolean }) {
+        try {
+            const didaId = task.didaId || task.id;
+            if (!didaId) return;
+            const payload: DidaTaskCompletedEvent = {
+                version: 1,
+                origin: options.origin,
+                didaId,
+                completedTime: options.completedTime ? options.completedTime : undefined,
+                completionTimeKnown: options.completionTimeKnown,
+                task: buildCompletedTaskNode(task, this.settings.tasks)
+            };
+            this.app.workspace.trigger(DIDASYNC_TASK_COMPLETED_EVENT, payload);
+        } catch (e) {
+            console.warn("[DidaSync] failed to emit task-completed", e);
+        }
+    }
+
+    /** Broadcasts an un-completed task so integration plugins can remove it. */
+    emitTaskUncompletedEvent(task: DidaTask) {
+        try {
+            const didaId = task.didaId || task.id;
+            if (!didaId) return;
+            const payload: DidaTaskUncompletedEvent = { version: 1, didaId };
+            this.app.workspace.trigger(DIDASYNC_TASK_UNCOMPLETED_EVENT, payload);
+        } catch (e) {
+            console.warn("[DidaSync] failed to emit task-uncompleted", e);
+        }
+    }
+
+    /**
+     * Notifies listeners about a task completed on the Dida side. Uses the
+     * remote completion time when the API provided one; silently skips events
+     * older than 24h, and flags events without a known time so the receiver
+     * can ask the user.
+     */
+    notifyRemoteTaskCompleted(task: DidaTask, remoteCompletedTime: string | null) {
+        if (this.isNoteSyncTaskLike(task) || (task.kind || "").toUpperCase() === "NOTE") return;
+        if (remoteCompletedTime) {
+            const time = new Date(remoteCompletedTime).getTime();
+            if (!Number.isFinite(time)) return;
+            if (Date.now() - time > 24 * 60 * 60 * 1000) return;
+            this.emitTaskCompletedEvent(task, {
+                origin: "remote",
+                completedTime: remoteCompletedTime,
+                completionTimeKnown: true
+            });
+        } else {
+            this.emitTaskCompletedEvent(task, {
+                origin: "remote",
+                completedTime: null,
+                completionTimeKnown: false
+            });
         }
     }
 
