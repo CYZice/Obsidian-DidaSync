@@ -4461,7 +4461,10 @@ export class TaskView extends ItemView {
                 }
             });
 
-            setTimeout(() => titleInput.focus(), 100);
+            // 移动端（虚拟键盘）：展开任务时不自动聚焦标题，避免弹出键盘
+            if (!Platform.isMobile) {
+                setTimeout(() => titleInput.focus(), 100);
+            }
         }
     }
 
