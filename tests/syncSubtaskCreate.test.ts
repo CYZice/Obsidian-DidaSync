@@ -177,6 +177,33 @@ async function run() {
     assert.equal(calls.at(-1).payload.parentId, "");
     assert.equal(clearParentSubtask.parentId, null);
 
+    // 收集箱任务更新时也必须带上 projectId（滴答会返回 400 invalid_request）
+    const inboxTask: any = {
+        id: "local-inbox-task",
+        didaId: "inbox-task-remote",
+        title: "收集箱任务",
+        content: "",
+        desc: "",
+        status: 0,
+        projectId: "inbox",
+        projectName: "收集箱",
+        items: []
+    };
+    plugin.settings.tasks.push(inboxTask);
+    plugin.settings.remoteInboxProjectId = "inbox1010590000";
+    plugin.apiClient.makeAuthenticatedRequest = async (url: string, options: any = {}) => {
+        calls.push({ url, payload: options.body ? JSON.parse(options.body) : null });
+        return {
+            ok: true,
+            status: 200,
+            async text() { return ""; },
+            async json() { return {}; }
+        };
+    };
+    await manager.updateTaskInDidaList(inboxTask);
+    assert.equal(calls.at(-1).payload.id, "inbox-task-remote");
+    assert.equal(calls.at(-1).payload.projectId, "inbox1010590000");
+
     const localParent: any = {
         id: "local-parent",
         title: "本地父任务",
