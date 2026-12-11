@@ -812,6 +812,7 @@ export class TaskSyncService {
                                 this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
                             }
                         }
+                        const localWasActive = local.status !== 2;
                         if (remote.status !== undefined && remote.status !== local.status) {
                             local.status = remote.status;
                             changed = true;
@@ -822,9 +823,19 @@ export class TaskSyncService {
                             if (completed) local.completedTime = completed;
                             else ensureTaskCompletedTime(local);
                             if ((local.completedTime || null) !== previousCompletedTime) changed = true;
+                            if (localWasActive) {
+                                try {
+                                    (this.plugin as any).notifyRemoteTaskCompleted?.(local, completed);
+                                } catch (e) { }
+                            }
                         } else if (local.completedTime) {
                             local.completedTime = null;
                             changed = true;
+                        }
+                        if (remote.status !== undefined && remote.status !== 2 && !localWasActive) {
+                            try {
+                                (this.plugin as any).emitTaskUncompletedEvent?.(local);
+                            } catch (e) { }
                         }
                         if (remote.projectId !== undefined && remote.projectId !== local.projectId) {
                             local.projectId = remote.projectId;
@@ -963,6 +974,11 @@ export class TaskSyncService {
             },
             verifyTask: task => this._verifySingleDidaTaskStatus(task.projectId, task.didaId as string) as Promise<RemoteTaskVerification>,
             verifyBudget: { value: REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC },
+            onRemoteCompleted: (task, completedTime) => {
+                try {
+                    (this.plugin as any).notifyRemoteTaskCompleted?.(task, completedTime);
+                } catch (e) { }
+            },
             translate: (key, params) => this.plugin.t(key, params)
         });
         if (count > 0) await this.plugin.saveSettings();

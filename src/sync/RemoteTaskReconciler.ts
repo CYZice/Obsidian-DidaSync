@@ -19,6 +19,8 @@ interface MissingTaskVerificationOptions {
     getMeta(didaId: string): ReverseCompletionMeta;
     verifyTask(task: DidaTask): Promise<RemoteTaskVerification>;
     verifyBudget: { value: number };
+    /** Called when a task is discovered to be completed on the Dida side. */
+    onRemoteCompleted?: (task: DidaTask, completedTime: string | null) => void;
     now?: Date;
 }
 
@@ -50,9 +52,11 @@ export async function verifyMissingRemoteTask(task: DidaTask, options: MissingTa
     if (result.kind === "completed") {
         task.remoteDeleted = false;
         task.status = 2;
-        task.completedTime = normalizeRemoteCompletedTime(result.data?.completedTime);
+        const completedTime = normalizeRemoteCompletedTime(result.data?.completedTime);
+        task.completedTime = completedTime;
         ensureTaskCompletedTime(task);
         task.updatedAt = now.toISOString();
+        options.onRemoteCompleted?.(task, completedTime);
         return true;
     }
     if (result.kind === "not_found") {
@@ -103,11 +107,13 @@ export async function reconcileMissingRemoteTasks(options: ReconcileMissingRemot
     for (const task of missingTasks) {
         const completedTask = completedById.get(task.didaId as string);
         if (completedTask) {
+            const completedTime = normalizeRemoteCompletedTime(completedTask.completedTime);
             task.remoteDeleted = false;
             task.status = 2;
-            task.completedTime = normalizeRemoteCompletedTime(completedTask.completedTime);
+            task.completedTime = completedTime;
             ensureTaskCompletedTime(task);
             task.updatedAt = now.toISOString();
+            options.onRemoteCompleted?.(task, completedTime);
             changedCount++;
             continue;
         }
