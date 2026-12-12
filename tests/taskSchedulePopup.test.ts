@@ -1,5 +1,22 @@
 import assert from "node:assert/strict";
-import { ScopedPopup } from "../src/modals/TaskSchedulePicker";
+import Module from "node:module";
+
+// TaskSchedulePicker 现在会间接引入 ../utils（其中运行时 import 了 obsidian），
+// 因此这里和 TimeBlock/DateView 等测试一样，先给 obsidian 打桩再 require。
+const originalLoad = (Module as any)._load;
+const obsidianMock = {
+    App: class { },
+    ItemView: class { },
+    WorkspaceLeaf: class { },
+    Notice: class { },
+    setIcon: () => { }
+};
+(Module as any)._load = function (request: string, parent: unknown, isMain: boolean) {
+    if (request === "obsidian") return obsidianMock;
+    return originalLoad.call(this, request, parent, isMain);
+};
+
+const { ScopedPopup } = require("../src/modals/TaskSchedulePicker");
 
 class FakeElement {
     children: FakeElement[] = [];

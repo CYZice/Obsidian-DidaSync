@@ -1,5 +1,6 @@
 import { App } from "obsidian";
 import DidaSyncPlugin from "../main";
+import { setIconElement } from "../utils";
 import { formatWeekdayNarrow, formatYearMonth, MessageKey, MessageParams, ResolvedLanguage, translateDefault, weekdayDate } from "../i18n";
 import {
     clearTaskSchedule,
@@ -153,6 +154,7 @@ export class TaskSchedulePicker {
     modeButton: HTMLButtonElement | null = null;
     timeRow: HTMLElement | null = null;
     repeatButton: HTMLButtonElement | null = null;
+    repeatLabel: HTMLElement | null = null;
 
     constructor(app: App, options: TaskSchedulePickerOptions) {
         this.app = app;
@@ -232,7 +234,9 @@ export class TaskSchedulePicker {
         this.timeRow?.setCssStyles({ display: !this.state.isAllDay && this.state.isScheduled ? "flex" : "none" });
         if (this.repeatButton) {
             this.repeatButton.disabled = !this.state.isScheduled;
-            this.repeatButton.textContent = this.state.repeatFlag ? this.t("repeat.set") : this.t("repeat.title");
+        }
+        if (this.repeatLabel) {
+            this.repeatLabel.textContent = this.state.repeatFlag ? this.t("repeat.set") : this.t("repeat.title");
         }
         this.renderCalendar();
     }
@@ -241,7 +245,9 @@ export class TaskSchedulePicker {
         if (!this.calendar) return;
         this.calendar.empty();
         const nav = this.calendar.createDiv("dida-calendar-nav");
-        nav.createEl("button", { text: "‹", attr: { "aria-label": this.t("schedule.prevMonth") } }).onclick = () => {
+        const prevButton = nav.createEl("button", { attr: { "aria-label": this.t("schedule.prevMonth") } });
+        setIconElement(prevButton, "chevron-left");
+        prevButton.onclick = () => {
             this.state.displayMonth--;
             if (this.state.displayMonth < 0) {
                 this.state.displayMonth = 11;
@@ -251,7 +257,9 @@ export class TaskSchedulePicker {
         };
         const language = this.getLanguage();
         nav.createSpan({ text: formatYearMonth(this.state.displayYear, this.state.displayMonth, language), cls: "dida-calendar-month-label" });
-        nav.createEl("button", { text: "›", attr: { "aria-label": this.t("schedule.nextMonth") } }).onclick = () => {
+        const nextButton = nav.createEl("button", { attr: { "aria-label": this.t("schedule.nextMonth") } });
+        setIconElement(nextButton, "chevron-right");
+        nextButton.onclick = () => {
             this.state.displayMonth++;
             if (this.state.displayMonth > 11) {
                 this.state.displayMonth = 0;
@@ -288,29 +296,31 @@ export class TaskSchedulePicker {
 
     renderActions(container: HTMLElement, actions: TaskScheduleActions): void {
         const footer = container.createDiv("dida-calendar-buttons dida-task-schedule-actions");
-        const clearButton = footer.createEl("button", { text: this.t("schedule.clear") });
+
+        // 重复：整行按钮（左图标 + 文案 + 右箭头）
+        const repeatRow = footer.createEl("button", { cls: "dida-task-schedule-repeat-row" });
+        const repeatIcon = repeatRow.createSpan({ cls: "dida-task-schedule-repeat-icon" });
+        setIconElement(repeatIcon, "repeat");
+        this.repeatLabel = repeatRow.createSpan({ cls: "dida-task-schedule-repeat-label" });
+        this.repeatLabel.textContent = this.state.repeatFlag ? this.t("repeat.set") : this.t("repeat.title");
+        const repeatChevron = repeatRow.createSpan({ cls: "dida-task-schedule-repeat-chevron" });
+        setIconElement(repeatChevron, "chevron-right");
+        this.repeatButton = repeatRow;
+        repeatRow.onclick = () => new CompactRepeatSettings(this.app, this.plugin, rule => {
+            this.state.repeatFlag = rule;
+            if (this.repeatLabel) this.repeatLabel.textContent = rule ? this.t("repeat.set") : this.t("repeat.title");
+        }, repeatRow).show();
+        if (this.dateOnly) repeatRow.setCssStyles({ display: "none" });
+        repeatRow.disabled = !this.state.isScheduled;
+
+        // 主要动作：清除（描边）+ 确定（实心强调色）
+        const mainRow = footer.createDiv("dida-task-schedule-main");
+        const clearButton = mainRow.createEl("button", { text: this.t("schedule.clear"), cls: "dida-task-schedule-clear" });
         clearButton.onclick = () => {
             clearTaskSchedule(this.state);
             this.updateVisibility();
         };
-        const todayButton = footer.createEl("button", { text: this.t("schedule.today") });
-        todayButton.onclick = () => {
-            this.state.selectedDate = new Date();
-            this.state.selectedDate.setHours(0, 0, 0, 0);
-            this.state.displayYear = this.state.selectedDate.getFullYear();
-            this.state.displayMonth = this.state.selectedDate.getMonth();
-            this.state.isScheduled = true;
-            this.updateVisibility();
-        };
-        this.repeatButton = footer.createEl("button", { text: this.state.repeatFlag ? this.t("repeat.set") : this.t("repeat.title") });
-        this.repeatButton.onclick = () => new CompactRepeatSettings(this.app, this.plugin, rule => {
-            this.state.repeatFlag = rule;
-            if (this.repeatButton) this.repeatButton.textContent = rule ? this.t("repeat.set") : this.t("repeat.title");
-        }, this.repeatButton!).show();
-        if (this.dateOnly) this.repeatButton.setCssStyles({ display: "none" });
-        this.repeatButton.disabled = !this.state.isScheduled;
-        footer.createEl("button", { text: this.t("common.cancel") }).onclick = actions.onCancel;
-        const primary = footer.createEl("button", { text: actions.primaryLabel, cls: "mod-cta" });
+        const primary = mainRow.createEl("button", { text: actions.primaryLabel, cls: "mod-cta dida-task-schedule-primary" });
         primary.onclick = async () => {
             primary.disabled = true;
             try {
@@ -321,5 +331,18 @@ export class TaskSchedulePicker {
                 throw error;
             }
         };
+
+        // 次要动作：今天 / 取消（低调文字按钮）
+        const extraRow = footer.createDiv("dida-task-schedule-extra");
+        const todayButton = extraRow.createEl("button", { text: this.t("schedule.today") });
+        todayButton.onclick = () => {
+            this.state.selectedDate = new Date();
+            this.state.selectedDate.setHours(0, 0, 0, 0);
+            this.state.displayYear = this.state.selectedDate.getFullYear();
+            this.state.displayMonth = this.state.selectedDate.getMonth();
+            this.state.isScheduled = true;
+            this.updateVisibility();
+        };
+        extraRow.createEl("button", { text: this.t("common.cancel") }).onclick = actions.onCancel;
     }
 }
