@@ -15,7 +15,7 @@ export class LocalDeletionTracker {
     }
 
     private isNoteSyncFile(path: string): boolean {
-        const root = normalizePath((this.host.settings.didaNoteSyncFolder || "").trim());
+        const root = normalizePath((this.host.settings.didaNoteSyncFolder || "").trim()).replace(/\/+$/, "");
         if (!root) return !path.includes("/");
         return path.startsWith(`${root}/`);
     }
@@ -25,7 +25,12 @@ export class LocalDeletionTracker {
         const cachedId = cachedFrontmatter?.didaNoteId;
         if (typeof cachedId === "string" && cachedId.trim()) return cachedId.trim();
 
-        const match = content.match(/^didaNoteId:\s*(?:(['"])(.*?)\1|([^\s#]+))/m);
+        const normalized = content.replace(/\r\n/g, "\n");
+        if (!normalized.startsWith("---\n")) return "";
+        const end = normalized.indexOf("\n---\n", 4);
+        if (end === -1) return "";
+        const frontmatter = normalized.slice(4, end);
+        const match = frontmatter.match(/^didaNoteId:\s*(?:(['"])(.*?)\1|([^\s#]+))\s*$/m);
         return (match?.[2] || match?.[3] || "").trim();
     }
 

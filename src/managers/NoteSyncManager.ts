@@ -311,26 +311,24 @@ export class NoteSyncManager {
             throw new Error(record.error || DUPLICATE_LOCAL_FILE_ERROR);
         }
 
-        // A synced note keeps its didaNoteId in frontmatter when the user
-        // renames the file. Re-link that record before the deletion tracker can
-        // treat the old path as a missing file.
         if (record) {
+            const matches = await this.findLocalFilesByDidaId(didaId);
+            if (matches.length > 1) {
+                const primary = matches[0];
+                this.upsertRecord(
+                    note,
+                    primary.file.path,
+                    this.hashMarkdownBody(primary.parsed.body),
+                    "error",
+                    DUPLICATE_LOCAL_FILE_ERROR
+                );
+                throw new Error(DUPLICATE_LOCAL_FILE_ERROR);
+            }
+
             const recordFile = record.path
                 ? this.app.vault.getAbstractFileByPath(normalizePath(record.path))
                 : null;
             if (!(recordFile instanceof TFile)) {
-                const matches = await this.findLocalFilesByDidaId(didaId);
-                if (matches.length > 1) {
-                    const primary = matches[0];
-                    this.upsertRecord(
-                        note,
-                        primary.file.path,
-                        this.hashMarkdownBody(primary.parsed.body),
-                        "error",
-                        DUPLICATE_LOCAL_FILE_ERROR
-                    );
-                    throw new Error(DUPLICATE_LOCAL_FILE_ERROR);
-                }
                 if (matches.length === 1) {
                     record.path = matches[0].file.path;
                     this.mergeRecord(record);
@@ -590,7 +588,7 @@ export class NoteSyncManager {
         const files = getMarkdownFiles.call(this.app.vault);
         if (!Array.isArray(files)) return [];
 
-        const root = normalizePath((this.plugin.settings.didaNoteSyncFolder || "").trim());
+        const root = normalizePath((this.plugin.settings.didaNoteSyncFolder || "").trim()).replace(/\/+$/, "");
         if (!root) {
             return files.filter((file) => file instanceof TFile && !file.path.includes("/"));
         }
