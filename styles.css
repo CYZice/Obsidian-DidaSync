@@ -3467,7 +3467,49 @@ label+.dida-project-select {
     box-shadow: none !important;
 }
 
+/* 日历视图内的「上一页 / 今天 / 下一页」：收进一个分段控件里，
+   与粒度切换按钮统一描边、圆角和悬停反馈（仅作用于时间段/日历视图，不影响时间线弹窗） */
+.dida-time-block-view .dida-calendar-month-controls,
+.dida-time-block-view .dida-time-block-month-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    background: var(--background-secondary);
+}
 
+.dida-time-block-view .dida-timeline-nav-btn,
+.dida-time-block-view .dida-timeline-expand-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    min-width: 28px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 6px;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dida-time-block-view .dida-timeline-nav-btn {
+    padding: 0;
+    font-size: 15px;
+}
+
+.dida-time-block-view .dida-timeline-nav-btn:hover,
+.dida-time-block-view .dida-timeline-expand-btn:hover {
+    background: var(--background-modifier-hover) !important;
+    color: var(--text-normal);
+}
 
 .dida-timeline-month-display {
     font-size: 16px;
@@ -3665,28 +3707,39 @@ label+.dida-project-select {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
 }
 
+/* 日历粒度切换：分段控件，与任务列表按钮保持同一套描边风格 */
 .dida-calendar-mode-group {
     display: inline-flex;
     align-items: center;
     gap: 2px;
     padding: 2px;
     border: 1px solid var(--background-modifier-border);
-    border-radius: 6px;
+    border-radius: 8px;
     background: var(--background-secondary);
 }
 
 .dida-calendar-mode-btn {
     min-width: 32px;
     height: 26px;
-    padding: 0 8px;
-    border-radius: 4px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 6px;
     box-shadow: none !important;
     background: transparent !important;
+    color: var(--text-muted);
     font-size: 12px;
+    font-weight: 500;
     line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dida-calendar-mode-btn:hover {
+    background: var(--background-modifier-hover) !important;
+    color: var(--text-normal);
 }
 
 .dida-calendar-mode-btn.is-active {
@@ -3694,14 +3747,46 @@ label+.dida-project-select {
     color: var(--text-on-accent);
 }
 
+.dida-calendar-mode-btn.is-active:hover {
+    background: var(--interactive-accent-hover) !important;
+    color: var(--text-on-accent);
+}
+
+/* 去掉默认 box-shadow 后补一个键盘焦点环 */
+.dida-calendar-mode-btn:focus-visible,
+.dida-time-block-view .dida-timeline-nav-btn:focus-visible,
+.dida-time-block-view .dida-timeline-expand-btn:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 1px;
+}
+
 .dida-calendar-completed-toggle {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
+    padding: 3px 9px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    background: var(--background-secondary);
     font-size: 12px;
     color: var(--text-muted);
     white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.dida-calendar-completed-toggle:hover {
+    border-color: var(--background-modifier-border-hover);
+    color: var(--text-normal);
+}
+
+/* 「显示已完成」的勾选框缩小一点，并贴近文字 */
+.dida-calendar-completed-toggle input[type="checkbox"] {
+    transform: scale(0.8);
+    transform-origin: center;
+    margin: 0;
+    flex-shrink: 0;
 }
 
 .dida-calendar-week-view,
@@ -4055,6 +4140,17 @@ label+.dida-project-select {
     .dida-calendar-year-header {
         align-items: stretch;
         flex-direction: column;
+    }
+
+    /* 竖排后让日期导航分段控件保持内容宽度，不要被拉满 */
+    .dida-time-block-view .dida-calendar-month-controls,
+    .dida-time-block-view .dida-time-block-month-controls {
+        align-self: flex-start;
+    }
+
+    .dida-calendar-mode-group,
+    .dida-calendar-completed-toggle {
+        align-self: flex-start;
     }
 
     .dida-calendar-year-grid {
@@ -5375,6 +5471,11 @@ label+.dida-project-select {
     cursor: pointer;
     min-width: 25px;
     box-sizing: border-box;
+    transition: background-color 0.15s ease;
+}
+
+.dida-time-block-week-day:hover {
+    background: var(--background-modifier-hover);
 }
 
 .dida-time-block-weekday {
