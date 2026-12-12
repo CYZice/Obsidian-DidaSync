@@ -197,7 +197,7 @@ async function run() {
     assert.equal(plugin.settings.didaNoteSyncRecords.length, 1);
 
     assert.deepEqual(filters.at(-1), { kind: ["NOTE"], status: [0], projectIds: ["p1"] });
-    const record = plugin.settings.didaNoteSyncRecords[0];
+    let record = plugin.settings.didaNoteSyncRecords[0];
     assert.equal(record.projectId, "p1");
     assert.equal(record.projectName, "Notes Project");
     assert.match(record.path, /^DidaNotes\/Test Note-/);
@@ -225,6 +225,22 @@ async function run() {
     abstractFiles.set(record.path, file);
     await manager.syncNow({ silent: true });
     assert.equal(plugin.settings.syncDeletionCandidates.length, 0, "restoring the local note should clear the deletion candidate");
+
+    // A rename keeps the didaNoteId frontmatter, so it must relink the record
+    // instead of creating a local deletion candidate or recreating the file.
+    const renamedPath = "DidaNotes/Renamed Test Note.md";
+    const renamedContent = vaultData.get(record.path) || "";
+    abstractFiles.delete(record.path);
+    vaultData.delete(record.path);
+    file.path = renamedPath;
+    file.basename = "Renamed Test Note";
+    abstractFiles.set(renamedPath, file);
+    vaultData.set(renamedPath, renamedContent);
+    await manager.syncNow({ silent: true });
+    assert.equal(plugin.settings.syncDeletionCandidates.length, 0, "renamed note should not be marked as deleted");
+    assert.equal(plugin.settings.didaNoteSyncRecords[0].path, renamedPath);
+    assert.equal(abstractFiles.has(renamedPath), true);
+    record = plugin.settings.didaNoteSyncRecords[0];
 
     const localChanged = (vaultData.get(record.path) || "").replace("remote body", "local body");
     await app.vault.modify(file, localChanged);
