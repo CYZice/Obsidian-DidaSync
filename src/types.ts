@@ -350,6 +350,9 @@ export interface DidaSyncSettings {
     enableNativeTaskSync: boolean;
     enableIndentedSubtasks: boolean;
 
+    completionSoundEnabled: boolean;
+    completionSoundPath: string;
+
     // Task note sync settings
     taskNoteSyncTargetBlockHeader: string;
     taskNoteSyncFolder: string;
@@ -438,6 +441,8 @@ export const DEFAULT_SETTINGS: DidaSyncSettings = {
     autoCleanInterval: 1,
     enableNativeTaskSync: true,
     enableIndentedSubtasks: false,
+    completionSoundEnabled: true,
+    completionSoundPath: "",
     taskNoteSyncTargetBlockHeader: "> [!todo]",
     taskNoteSyncFolder: "DidaSync",
     taskNoteSyncPathPatterns: {

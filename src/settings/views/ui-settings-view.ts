@@ -126,5 +126,27 @@ export class UISettingsView extends AbstractSettingsView {
                     });
                 })
         );
+        containerEl.createEl("h3", { text: t("settings.views.soundHeading") });
+        new Setting(containerEl)
+            .setName(t("settings.views.completionSound.name"))
+            .setDesc(t("settings.views.completionSound.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.completionSoundEnabled !== false)
+                .onChange(async value => {
+                    this.plugin.settings.completionSoundEnabled = value;
+                    await this.plugin.saveSettings();
+                })
+            );
+        new Setting(containerEl)
+            .setName(t("settings.views.completionSoundPath.name"))
+            .setDesc(t("settings.views.completionSoundPath.desc"))
+            .addText(text => text
+                .setPlaceholder(t("settings.views.completionSoundPath.placeholder"))
+                .setValue(this.plugin.settings.completionSoundPath || "")
+                .onChange(async value => {
+                    this.plugin.settings.completionSoundPath = value.trim();
+                    await this.plugin.saveSettings();
+                })
+            );
     }
 }

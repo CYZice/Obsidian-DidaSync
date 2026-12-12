@@ -1,4 +1,5 @@
-import { Editor, EditorPosition, getIconIds, getLanguage, MarkdownView, Menu, Modal, Notice, Platform, Plugin, setIcon, TFile, normalizePath } from 'obsidian';
+import { App, Editor, EditorPosition, getIconIds, getLanguage, MarkdownView, Menu, Modal, Notice, Platform, Plugin, setIcon, TFile, normalizePath } from 'obsidian';
+import { COMPLETION_SOUND_DATA_URI } from "./completion-sound";
 import { localizedProjectName, MessageKey, MessageParams, ResolvedLanguage, resolveUiLanguage, translate } from './i18n';
 import { DidaApiClient } from './api/DidaApiClient';
 import { RRuleParser } from './core/RRuleParser';
@@ -34,6 +35,89 @@ import { TASK_VIEW_TYPE, TaskView } from './views/TaskView';
 
 const AUTO_SYNC_EDIT_PAUSE_MAX_MS = 36e4;
 const AUTO_SYNC_EDIT_RECHECK_MS = 6e4;
+
+let completionAudioEl: HTMLAudioElement | null = null;
+let completionSoundPrimed = false;
+
+function getCompletionAudioEl(): HTMLAudioElement | null {
+    try {
+        if (!completionAudioEl) {
+            completionAudioEl = new Audio();
+            completionAudioEl.preload = "auto";
+            completionAudioEl.src = COMPLETION_SOUND_DATA_URI;
+        }
+        return completionAudioEl;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * Unlocks programmatic playback on the first user gesture (silently). Called
+ * from pointer/key events so a later, possibly debounced, completion still
+ * plays without an autoplay block.
+ */
+function primeCompletionSound(): void {
+    if (completionSoundPrimed) return;
+    completionSoundPrimed = true;
+    try {
+        const audio = getCompletionAudioEl();
+        if (!audio) return;
+        audio.muted = true;
+        const started = audio.play();
+        const finish = () => {
+            try {
+                audio.pause();
+                audio.currentTime = 0;
+                audio.muted = false;
+            } catch (e) { }
+        };
+        if (started && typeof started.then === "function") {
+            started.then(finish).catch(() => { audio.muted = false; });
+        } else {
+            finish();
+        }
+    } catch (e) {
+        // best-effort
+    }
+}
+
+/**
+ * Plays the completion sound through a single reusable <audio> element, so a
+ * new sound restarts it instead of layering on top of the previous one.
+ */
+function playTaskCompletionSound(app: App, settings: DidaSyncSettings) {
+    if (settings && settings.completionSoundEnabled === false) return;
+    try {
+        const audio = getCompletionAudioEl();
+        if (!audio) return;
+        let src = COMPLETION_SOUND_DATA_URI;
+        const path = (settings && settings.completionSoundPath ? settings.completionSoundPath : "").trim();
+        if (path) {
+            const file = app.vault.getAbstractFileByPath(normalizePath(path));
+            if (file instanceof TFile) src = app.vault.getResourcePath(file);
+        }
+        if (audio.src !== src) audio.src = src;
+        audio.muted = false;
+        try {
+            audio.currentTime = 0;
+        } catch (e) { }
+        const started = audio.play();
+        if (started && typeof started.catch === "function") started.catch(() => { });
+    } catch (e) {
+        // best-effort
+    }
+}
+
+function disposeTaskCompletionSound() {
+    try {
+        if (completionAudioEl) {
+            completionAudioEl.pause();
+            completionAudioEl.src = "";
+        }
+    } catch (e) { }
+    completionAudioEl = null;
+}
 
 type TaskPlacementSnapshot = {
     parentId: string | null | undefined;
@@ -124,6 +208,12 @@ export default class DidaSyncPlugin extends Plugin {
     async onload() {
         await this.loadSettings();
         document.documentElement.style.setProperty("--dida-hour-height", `${this.settings.timeBlockHourHeight || 80}px`);
+
+        // Browsers keep an audio element from playing programmatically until a
+        // user gesture; prime it on any pointer/key input so a later (possibly
+        // debounced) completion still plays.
+        this.registerDomEvent(document, "pointerdown", () => primeCompletionSound());
+        this.registerDomEvent(document, "keydown", () => primeCompletionSound());
 
         this.apiClient = new DidaApiClient(this);
         this.syncManager = new SyncManager(this);
@@ -253,6 +343,7 @@ export default class DidaSyncPlugin extends Plugin {
         if (this.mcpServerManager) {
             await this.mcpServerManager.stop();
         }
+        disposeTaskCompletionSound();
         this.clearAutoSync();
         this.syncManager?.dispose();
         await this.apiClient?.dispose();
@@ -2453,6 +2544,7 @@ export default class DidaSyncPlugin extends Plugin {
                 ensureTaskCompletedTime(task);
                 task.completed = true;
                 this.upsertCompletedTaskCache(task);
+                playTaskCompletionSound(this.app, this.settings);
 
             }
 
