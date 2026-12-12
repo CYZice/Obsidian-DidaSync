@@ -1942,7 +1942,9 @@ export class TaskView extends ItemView {
         let reminderInfo = "";
         try {
             if (task.isAllDay) {
-                reminderInfo = this.t("schedule.allDay");
+                if (!this.plugin.settings.hideAllDayTimeRange) {
+                    reminderInfo = this.t("schedule.allDay");
+                }
             } else {
                 const hasStartDate = !!task.startDate;
                 const hasDueDate = !!task.dueDate;
