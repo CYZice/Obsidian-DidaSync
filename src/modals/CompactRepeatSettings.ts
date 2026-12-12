@@ -39,10 +39,9 @@ export class CompactRepeatSettings {
     show() {
         this.createOverlay();
         this.createContainer();
-        this.positionContainer();
+        document.body.appendChild(this.overlay!);
         this.renderContent();
         this.addEventListeners();
-        document.body.appendChild(this.overlay!);
         window.requestAnimationFrame(() => {
             this.overlay!.classList.add("show");
         });
@@ -77,26 +76,34 @@ export class CompactRepeatSettings {
     }
 
     positionContainer() {
-        if (this.triggerElement && this.container) {
-            const rect = this.triggerElement.getBoundingClientRect();
-            let top = rect.top - 250;
-            let left = rect.left + rect.width / 2 - 165;
+        if (!this.container || !this.triggerElement) return;
+        const margin = 8;
+        const gap = 6;
+        const rect = this.triggerElement.getBoundingClientRect();
 
-            if (top < 10) top = rect.bottom + 10;
-            if (left < 10) left = 10;
-            else if (left + 320 > window.innerWidth - 10) left = window.innerWidth - 330;
+        // 面板宽度尽量和按钮一致（280–340 之间），更像贴着按钮展开的菜单
+        const targetWidth = Math.min(340, Math.max(280, rect.width));
+        this.container.setCssStyles({ width: `${targetWidth}px` });
 
-            this.container.setCssStyles({
-                position: "fixed",
-                top: `${top}px`,
-                left: `${left}px`,
-                zIndex: "10001"
-            });
-            this.overlay!.setCssStyles({
-                justifyContent: "flex-start",
-                alignItems: "flex-start"
-            });
-        }
+        const containerRect = this.container.getBoundingClientRect();
+        const width = containerRect.width || targetWidth;
+        const height = containerRect.height || 0;
+
+        // 像下拉菜单一样贴着按钮：优先在按钮上方弹出，上方放不下再落到下方
+        let top = rect.top - height - gap;
+        if (top < margin) top = rect.bottom + gap;
+        top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
+
+        // 水平居中对齐按钮，超出视口时夹住
+        let left = rect.left + (rect.width - width) / 2;
+        left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+
+        this.container.setCssStyles({
+            position: "fixed",
+            top: `${top}px`,
+            left: `${left}px`,
+            zIndex: "10001"
+        });
     }
 
     renderContent() {
@@ -144,6 +151,7 @@ export class CompactRepeatSettings {
 
         btnsDiv.append(cancelBtn, confirmBtn);
         this.container.appendChild(btnsDiv);
+        this.positionContainer();
     }
 
     renderDetails() {
