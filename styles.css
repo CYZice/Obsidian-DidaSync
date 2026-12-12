@@ -6317,3 +6317,13 @@ label+.dida-project-select {
     -webkit-appearance: none;
     appearance: none;
 }
+
+/* 任务列表：删除按钮与前面的日期按钮留出一点间距，让右侧按钮组左右间距更平衡 */
+.dida-task-right-buttons .dida-task-delete {
+    margin-left: 4px;
+}
+
+/* 任务列表：收窄同步状态图标的左边距，让日期与删除按钮一起稍微向右，右侧按钮组整体更平衡 */
+.dida-task-right-buttons .dida-sync-status {
+    margin-left: 4px;
+}
