@@ -1177,7 +1177,7 @@ const zh: Record<MessageKey, string> = {
     "schedule.prevMonth": "上个月",
     "schedule.nextMonth": "下个月",
 
-    "repeat.title": "重复设置",
+    "repeat.title": "重复",
     "repeat.typeHeading": "重复类型",
     "repeat.none": "不重复",
     "repeat.daily": "每天",
