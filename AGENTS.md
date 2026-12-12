@@ -8,7 +8,7 @@
 
 ## 1. 项目一句话
 
-- Obsidian ↔ Dida365/TickTick 的任务同步插件（个人 fork，上游 MIT，fork 增量为时间段视图子任务等）。
+- Obsidian ↔ Dida365/TickTick 的任务同步插件（MIT 许可）。
 - 插件 id `didasync`；产物是 esbuild 打包的 `main.js`。
 
 ## 2. 构建 / 测试 / 部署
@@ -77,16 +77,16 @@
 - 提交信息用 `type(scope): summary`（feat/fix/docs/chore…）。
 - 未经明确同意，不要 commit / push / 打 tag / 建 Release。
 - **PR 规则的适用范围**：以下带【fork 生效】的规则**只在确认本仓库是「原仓库的 fork」时才应用**（即本仓库相对上游积累了大量 diff、需要回收给上游时）。
-  - 判定是否 fork：存在上游远程/上游地址，或 `gh repo view <repo>` 显示 `parent`。例：`SavingPot/Obsidian-DidaSync` 的 parent 是 `CYZice/Obsidian-DidaSync`。
+  - 判定是否 fork：存在上游远程/上游地址，或 `gh repo view <repo>` 显示 `parent`（`parent` 指向原仓库）。
   - 若本仓库**本身就是原仓库**（没有上游 parent），则这些规则不适用，按原仓库自身的协作方式处理。
-- **【fork 生效】PR 默认发往上游**：用户只说「发起 PR / 提 PR」时，默认对**上游原仓库**开 PR（base = `<upstream>:main`，head = `SavingPot:<你的分支>`）；用来开 PR 的分支要**基于 `upstream/main`**（或只含本次改动），别把 fork 领先上游的历史一并带进 PR。
+- **【fork 生效】PR 默认发往上游**：用户只说「发起 PR / 提 PR」时，默认对**上游原仓库**开 PR（base = `<upstream>:main`，head = `<fork owner>:<你的分支>`）；用来开 PR 的分支要**基于 `upstream/main`**（或只含本次改动），别把 fork 领先上游的历史一并带进 PR。
 - **【fork 生效】改动要拆分，不要一股脑塞进一个 PR**：当 fork 相对上游积累了很多改动时，按**主题/依赖**拆成多个独立 PR。
   - 示例：一个 PR 修某个 bug、一个 PR 加文档、一个 PR 优化时间线界面、一个 PR 优化日历界面。
   - 拆分前提是各改动**相互独立**（可单独合并）；相互有依赖的改动才合并进同一个 PR，或在 PR 里注明依赖顺序。
 - **【fork 生效】开 PR 前先查重**：先 `gh pr list --repo <upstream> --state all`；
   - 同类改动已有 **open** 的 PR：在其分支追加提交、或等它合并，**不要**再开新的；
   - 已 **merged/closed** 的：确认本次确实是新的增量（改动/问题不同）再发，否则不要重发。
-- 只有在**本 fork 内部**协作（分支 → `SavingPot:main`）时才把 PR 开在自己仓库；这与「默认上游」不同，需用户明确要求。
+- 只有在**本 fork 内部**协作（分支 → `<fork owner>:main`）时才把 PR 开在自己仓库；这与「默认上游」不同，需用户明确要求。
 
 ## 7. AI 如何自主维护本文件
 
