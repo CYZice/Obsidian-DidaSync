@@ -1,4 +1,4 @@
-import { Modal } from "obsidian";
+import { Modal, Notice } from "obsidian";
 import DidaSyncPlugin from "../main";
 import { SyncFailureDetail, SyncResult } from "../types";
 
@@ -43,7 +43,19 @@ export class SyncFailureModal extends Modal {
             }
         }
 
-        const close = contentEl.createEl("button", { text: this.plugin.t("modal.syncFailure.close") });
+        const actions = contentEl.createDiv("dida-sync-failure-actions");
+        const retry = actions.createEl("button", {
+            text: this.plugin.t("modal.syncFailure.retry"),
+            cls: "mod-cta"
+        });
+        retry.addEventListener("click", async () => {
+            retry.disabled = true;
+            // 先关掉旧弹窗，重试后如果有新失败会再弹一个带最新原因的
+            this.close();
+            const count = await this.plugin.retryFailedSyncOperations();
+            if (!count) new Notice(this.plugin.t("modal.syncFailure.retryNone"));
+        });
+        const close = actions.createEl("button", { text: this.plugin.t("modal.syncFailure.close") });
         close.addEventListener("click", () => this.close());
     }
 

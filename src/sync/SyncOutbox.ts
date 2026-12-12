@@ -67,6 +67,21 @@ export class SyncOutbox {
         return true;
     }
 
+    /** 把卡住的失败操作重置为待重试，返回重置数量。 */
+    async resetFailures(): Promise<number> {
+        let count = 0;
+        for (const operation of this.list()) {
+            if (!operation.lastError && operation.state !== "permanent_failure") continue;
+            operation.state = "pending";
+            operation.attempts = 0;
+            operation.nextRetryAt = undefined;
+            operation.requestStartedAt = undefined;
+            count += 1;
+        }
+        if (count > 0) await this.host.saveSettings();
+        return count;
+    }
+
     async markStarted(operation: PendingSyncOperation) {
         operation.requestStartedAt = new Date().toISOString();
         operation.state = "uncertain";

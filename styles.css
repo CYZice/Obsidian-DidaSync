@@ -5877,6 +5877,12 @@ label+.dida-project-select {
     margin-bottom: 0.75em;
 }
 
+.dida-sync-failure-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
 .dida-sync-failure-list {
     max-height: 55vh;
     overflow-y: auto;

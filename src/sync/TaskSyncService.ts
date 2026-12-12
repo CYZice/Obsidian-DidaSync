@@ -320,6 +320,11 @@ export class TaskSyncService {
         await this.plugin.saveSettings();
     }
 
+    /** 失败明细里的“重试”按钮用：重置失败记录，让下一轮同步重新发送。 */
+    async retryFailedOperations(): Promise<number> {
+        return this.outbox.resetFailures();
+    }
+
     async markOperationFailed(task: DidaTask, error: any) {
         const operation = this.outbox.findForTask(task);
         if (operation) await this.outbox.markFailed(operation, error);
@@ -1113,14 +1118,16 @@ export class TaskSyncService {
             if (trackPending) await this.queueOperation(task, "upsert");
             let content = task.content || task.desc || "";
             const remoteParentId = await this.resolveRemoteParentId(task);
+            // 滴答的更新接口要求 projectId 必须是非空字符串，收集箱任务也要带上
+            const remoteProjectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
             const payload: any = {
                 id: task.didaId,
+                projectId: remoteProjectId,
                 title: task.title,
                 content,
                 desc: content
             };
             if (task.status !== 2) payload.status = task.status;
-            if (task.projectId && !this.isInboxProjectId(task.projectId)) payload.projectId = await this.resolveRemoteProjectId(task.projectId);
             applyTaskScheduleToPayload(payload, task, this.getUserTimeZone());
             if (task.priority !== undefined) payload.priority = task.priority;
             if (includeParent && remoteParentId !== undefined) payload.parentId = this.encodeParentIdForTaskUpdate(remoteParentId);
@@ -1137,8 +1144,9 @@ export class TaskSyncService {
                     body: JSON.stringify(payload)
                 } as any);
                 if (!res.ok) {
-                    await res.text();
-                    throw new Error(this.plugin.t("error.updateTaskFailed", { status: res.status }));
+                    const errorBody = await this.readResponseText(res);
+                    console.error("[DidaSync] update task failed", { taskId: task.didaId, status: res.status, body: errorBody, payload });
+                    throw new Error(this.plugin.t("error.updateTaskFailed", { status: res.status }) + this.formatErrorBody(errorBody));
                 }
                 const data = await this.readResponseJson(res, {});
                 const updatedSchedule = mergeRemoteTaskSchedule(task, data);
@@ -1165,9 +1173,27 @@ export class TaskSyncService {
         const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl(`/project/${projectId}/task/${task.didaId}/complete`), {
             method: "POST"
         } as any);
-        if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }));
+        if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
         task.status = 2;
         ensureTaskCompletedTime(task);
+    }
+
+    private async readResponseText(res: { text?: () => Promise<string> }): Promise<string> {
+        try {
+            const text = typeof res.text === "function" ? await res.text() : "";
+            return (text || "").trim();
+        } catch (e) {
+            return "";
+        }
+    }
+
+    private formatErrorBody(text: string): string {
+        return text ? ` - ${text.slice(0, 300)}` : "";
+    }
+
+    /** 把接口返回的错误内容截断后附到异常里，400 之类的失败才能看出原因。 */
+    private async describeErrorResponse(res: { text?: () => Promise<string> }): Promise<string> {
+        return this.formatErrorBody(await this.readResponseText(res));
     }
 
     private async readResponseJson<T>(res: { text?: () => Promise<string>; json?: () => Promise<any> }, fallback: T): Promise<T> {
@@ -1212,7 +1238,7 @@ export class TaskSyncService {
             const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl(`/project/${remoteProjectId}/task/${taskId}`), {
                 method: "DELETE"
             } as any);
-            if (!res.ok) throw new Error(this.plugin.t("error.deleteTaskFailed", { status: res.status }));
+            if (!res.ok) throw new Error(this.plugin.t("error.deleteTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
             await this.clearOperation(task);
         } catch (e) {
             if (trackPending) await this.markOperationFailed(task, e);
@@ -1342,7 +1368,7 @@ export class TaskSyncService {
                     const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl(`/project/${projectId}/task/${task.didaId}/complete`), {
                         method: "POST"
                     } as any);
-                    if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }));
+                    if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
                 }
                 await this.clearOperation(task);
             } catch (e) {
