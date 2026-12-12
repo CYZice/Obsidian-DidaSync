@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS = {
     defaultShowCompletedInCalendar: false,
     showTimelineEntry: true,
     showPomodoroEntry: true,
+    hideAllDayTimeRange: false,
     timeBlockHourHeight: 80,
     timeBlockStartHour: 0,
     pomodoroSettings: {

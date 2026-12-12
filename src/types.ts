@@ -376,6 +376,7 @@ export interface DidaSyncSettings {
     defaultShowCompletedInCalendar?: boolean;
     showTimelineEntry?: boolean;
     showPomodoroEntry?: boolean;
+    hideAllDayTimeRange?: boolean;
     timeBlockHourHeight: number;
     timeBlockStartHour: number;
 
