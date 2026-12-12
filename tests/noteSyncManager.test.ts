@@ -226,10 +226,29 @@ async function run() {
     await manager.syncNow({ silent: true });
     assert.equal(plugin.settings.syncDeletionCandidates.length, 0, "restoring the local note should clear the deletion candidate");
 
+    // A body or code block that mentions didaNoteId is not synced frontmatter.
+    const decoyPath = "DidaNotes/Decoy.md";
+    const decoyFile = new MockTFile(decoyPath);
+    const originalPath = record.path;
+    const renamedContent = vaultData.get(originalPath) || "";
+    abstractFiles.delete(originalPath);
+    vaultData.delete(originalPath);
+    abstractFiles.set(decoyPath, decoyFile);
+    vaultData.set(decoyPath, "# Decoy\n\n```yaml\ndidaNoteId: 'note-1'\n```\n");
+    await manager.syncNow({ silent: true });
+    assert.equal(plugin.settings.syncDeletionCandidates[0].id, "note:note-1", "body text must not relink a missing note");
+    assert.equal(plugin.settings.didaNoteSyncRecords[0].path, originalPath, "body text must not replace the saved note path");
+    assert.match(vaultData.get(decoyPath) || "", /didaNoteId: 'note-1'/, "decoy content must remain untouched");
+    abstractFiles.delete(decoyPath);
+    vaultData.delete(decoyPath);
+    abstractFiles.set(originalPath, file);
+    vaultData.set(originalPath, renamedContent);
+    await manager.syncNow({ silent: true });
+    assert.equal(plugin.settings.syncDeletionCandidates.length, 0);
+
     // A rename keeps the didaNoteId frontmatter, so it must relink the record
     // instead of creating a local deletion candidate or recreating the file.
     const renamedPath = "DidaNotes/Renamed Test Note.md";
-    const renamedContent = vaultData.get(record.path) || "";
     abstractFiles.delete(record.path);
     vaultData.delete(record.path);
     file.path = renamedPath;
@@ -319,6 +338,16 @@ async function run() {
     assert.equal(plugin.settings.didaNoteSyncRecords[0].path, record.path, "existing legacy frontmatter file should be re-linked");
     assert.equal(app.vault.getMarkdownFiles().length, 1, "re-link should not create duplicate markdown files");
 
+    const existingDuplicatePath = "DidaNotes/Test Note-existing-duplicate.md";
+    abstractFiles.set(existingDuplicatePath, new MockTFile(existingDuplicatePath));
+    vaultData.set(existingDuplicatePath, buildLegacyFrontmatter(plugin.settings.didaNoteSyncRecords[0], "duplicate existing body"));
+    const duplicateExistingSummary = await manager.syncNow({ silent: true });
+    assert.equal(duplicateExistingSummary.errors.length, 1, "duplicate IDs must be reported even when the saved path still exists");
+    assert.equal(plugin.settings.didaNoteSyncRecords[0].status, "error");
+    assert.match(plugin.settings.didaNoteSyncRecords[0].error || "", /多个本地 Markdown/);
+    abstractFiles.delete(existingDuplicatePath);
+    vaultData.delete(existingDuplicatePath);
+
     const duplicatePath = "DidaNotes/Test Note-duplicate.md";
     abstractFiles.set(duplicatePath, new MockTFile(duplicatePath));
     vaultData.set(duplicatePath, buildLegacyFrontmatter(plugin.settings.didaNoteSyncRecords[0], "duplicate local body"));
@@ -397,6 +426,31 @@ async function run() {
     await tracker.detach(tracker.list()[0]);
     assert.equal(tracker.list().length, 0);
     assert.equal(trackerRuntime.plugin.settings.detachedSyncEntities.includes("task:remote-task"), true);
+
+    const trailingEnv = makeApp();
+    const trailingRuntime = makePlugin(trailingEnv.app);
+    trailingRuntime.plugin.settings.didaNoteSyncFolder = "DidaNotes/";
+    trailingRuntime.plugin.settings.didaNoteSyncRecords = [{
+        didaId: "trailing-note",
+        title: "Trailing Note",
+        path: "DidaNotes/Old.md",
+        projectId: "p1",
+        projectName: "Notes Project",
+        etag: "e1",
+        remoteModifiedTime: "t1",
+        lastSyncedContentHash: "hash",
+        lastSyncedAt: new Date().toISOString(),
+        status: "synced",
+        remoteMissing: false
+    }];
+    await trailingEnv.app.vault.create(
+        "DidaNotes/Renamed.md",
+        buildLegacyFrontmatter({ didaId: "trailing-note", status: "synced", lastSyncedContentHash: "hash", lastSyncedAt: new Date().toISOString() }, "body")
+    );
+    const trailingTracker = new LocalDeletionTracker(trailingEnv.app as any, trailingRuntime.plugin as any);
+    await trailingTracker.scan();
+    assert.equal(trailingRuntime.plugin.settings.didaNoteSyncRecords[0].path, "DidaNotes/Renamed.md");
+    assert.equal(trailingTracker.list().length, 0, "a trailing slash in the sync folder must still match note files");
 
     console.log("NoteSyncManager tests passed");
 }
