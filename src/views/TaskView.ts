@@ -3025,10 +3025,125 @@ export class TaskView extends ItemView {
         }
     }
 
-    getTasksForTimeBlockDate(date: Date): any[] {
+    /** 当天时间段视图可见的候选任务（含子任务，未做折叠过滤）。 */
+    private getTimeBlockDayCandidates(date: Date): DidaTask[] {
         const tasks = this.plugin.settings.tasks || [];
         const startHour = this.plugin.settings.timeBlockStartHour || 0;
-        return tasks.filter(task => this.plugin.isTaskListItem(task) && taskBelongsToTimeGridDate(task, date, startHour));
+        return tasks.filter(task => {
+            if (!this.plugin.isTaskListItem(task)) return false;
+            // 时间段视图遵循日历的“显示已完成任务”开关
+            if (!this.showCompletedInCalendar && task.status === 2) return false;
+            return taskBelongsToTimeGridDate(task, date, startHour);
+        });
+    }
+
+    private findTimeBlockParentTask(task: DidaTask): DidaTask | null {
+        const parentId = task.parentId;
+        if (!parentId) return null;
+        return (this.plugin.settings.tasks || []).find(candidate =>
+            candidate.id === parentId || candidate.didaId === parentId
+        ) || null;
+    }
+
+    /** 当天候选里属于 parent 的子任务，保持原数组顺序。 */
+    private getTimeBlockChildTasks(task: DidaTask, candidates: DidaTask[]): DidaTask[] {
+        const parentKeys = new Set(getDidaTaskTreeKeys(task));
+        return candidates.filter(candidate =>
+            candidate !== task && !!candidate.parentId && parentKeys.has(candidate.parentId)
+        );
+    }
+
+    private isTimeBlockChildrenExpanded(task: DidaTask): boolean {
+        const childTasks = this.getTaskChildTasks(task);
+        if (childTasks.length === 0) return false;
+        return !resolveDidaTaskCollapsedState(task, childTasks.length, this.plugin.settings.childTaskCollapsedStates);
+    }
+
+    /** 子任务是否作为顶层任务显示：没有父任务，或父任务不在当天。 */
+    private isTimeBlockTopLevelTask(task: DidaTask, candidateIds: Set<string>): boolean {
+        if (!task.parentId) return true;
+        const parent = this.findTimeBlockParentTask(task);
+        return !parent || !candidateIds.has(parent.id);
+    }
+
+    getTasksForTimeBlockDate(date: Date): any[] {
+        const candidates = this.getTimeBlockDayCandidates(date);
+        const candidateIds = new Set(candidates.map(task => task.id).filter((id): id is string => !!id));
+        const ordered: DidaTask[] = [];
+        const emitted = new Set<string>();
+        const emitWithChildren = (task: DidaTask) => {
+            if (task.id) {
+                if (emitted.has(task.id)) return;
+                emitted.add(task.id);
+            }
+            ordered.push(task);
+            // 展开时子任务紧跟在父任务之后，避免散落到其他顶层任务之间
+            if (!this.isTimeBlockChildrenExpanded(task)) return;
+            this.getTimeBlockChildTasks(task, candidates).forEach(child => emitWithChildren(child));
+        };
+
+        candidates.filter(task => this.isTimeBlockTopLevelTask(task, candidateIds)).forEach(emitWithChildren);
+        // 兜底：只剩父子关系成环等异常情况；父任务已显示但折叠的子任务不应在这里补回来
+        candidates.forEach(task => {
+            if (task.id && emitted.has(task.id)) return;
+            const parent = task.parentId ? this.findTimeBlockParentTask(task) : null;
+            if (parent && parent.id && emitted.has(parent.id)) return;
+            if (task.id) emitted.add(task.id);
+            ordered.push(task);
+            if (this.isTimeBlockChildrenExpanded(task)) {
+                this.getTimeBlockChildTasks(task, candidates).forEach(child => emitWithChildren(child));
+            }
+        });
+        return ordered;
+    }
+
+    /** 时间段视图里的层级缩进（父任务 0，子任务递增，最多 4 级）。 */
+    private getTimeBlockDepth(task: DidaTask): number {
+        let depth = 0;
+        let current: DidaTask | null = task;
+        const seen = new Set<string>();
+        while (current && current.parentId && depth < 8) {
+            if (current.id) {
+                if (seen.has(current.id)) break;
+                seen.add(current.id);
+            }
+            const parent = this.findTimeBlockParentTask(current);
+            if (!parent) break;
+            depth += 1;
+            current = parent;
+        }
+        return Math.min(depth, 4);
+    }
+
+    /**
+     * 时间段视图里子任务紧跟在父任务后面，默认不再显示「↳ 父任务名」；
+     * 只有父任务不在当天（子任务单独出现）时才需要这行标签。
+     */
+    private shouldShowTimeBlockParentLabel(task: DidaTask): boolean {
+        if (!task.parentId) return false;
+        const parent = this.findTimeBlockParentTask(task);
+        if (!parent) return true;
+        const dayTasks = this.selectedDate ? this.getTimeBlockDayCandidates(this.selectedDate) : [];
+        return !dayTasks.some(candidate => candidate.id === parent.id);
+    }
+
+    private renderTimeBlockChildToggle(host: HTMLElement, task: DidaTask) {
+        // 只统计当天能显示出来的子任务，避免“0/18 点开却是空的”
+        const dayTasks = this.selectedDate ? this.getTimeBlockDayCandidates(this.selectedDate) : [];
+        const childTasks = this.getTimeBlockChildTasks(task, dayTasks);
+        if (childTasks.length === 0) return;
+        const completedCount = childTasks.filter(child => child.status === 2).length;
+        const collapsed = resolveDidaTaskCollapsedState(task, childTasks.length, this.plugin.settings.childTaskCollapsedStates);
+        const control = host.createSpan({ cls: "dida-child-task-count dida-task-count-base dida-task-count-child dida-time-block-child-count" });
+        this.renderChildCountControl(control, completedCount, childTasks.length, collapsed, true);
+        control.title = collapsed ? this.t("taskView.expandSubtasks") : this.t("taskView.collapseSubtasks");
+        control.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        control.onmousedown = (event) => event.stopPropagation();
+        control.onclick = async (event) => {
+            event.stopPropagation();
+            event.preventDefault();
+            await this.toggleTaskChildrenCollapsed(task);
+        };
     }
 
     getCalendarTasksForRange(range = getCalendarMonthRange(this.calendarDisplayDate)) {
@@ -3376,6 +3491,11 @@ export class TaskView extends ItemView {
             item.setAttribute("data-task-id", task.id);
             item.setAttribute("draggable", "true");
             item.setCssStyles({ backgroundColor: this.getTaskColor(task) });
+            const depth = this.getTimeBlockDepth(task);
+            if (depth > 0) {
+                item.classList.add("dida-time-block-subtask");
+                item.setCssStyles({ marginLeft: `${18 * depth}px`, width: `calc(100% - ${18 * depth}px)` });
+            }
 
             item.addEventListener("dragstart", (e) => {
                 const target = e.target as HTMLElement;
@@ -3396,6 +3516,8 @@ export class TaskView extends ItemView {
 
             const checkbox = item.createEl("input", { type: "checkbox" });
             checkbox.checked = task.status === 2;
+            const priorityClass = (task.priority || 0) === 5 ? "dida-priority-high" : (task.priority || 0) === 3 ? "dida-priority-medium" : (task.priority || 0) === 1 ? "dida-priority-low" : "";
+            if (priorityClass) checkbox.classList.add(priorityClass);
             checkbox.onchange = async () => {
                 const idx = this.resolveTaskOriginalIndex(task);
                 if (idx !== -1) {
@@ -3411,13 +3533,14 @@ export class TaskView extends ItemView {
                 cls: task.status === 2 ? "dida-task-completed" : "dida-task-title"
             });
             this.renderTaskTitleContent(titleSpan, task.title || "");
-            const parentLabel = this.getTaskParentLabel(task);
+            const parentLabel = this.shouldShowTimeBlockParentLabel(task) ? this.getTaskParentLabel(task) : "";
             if (parentLabel) {
                 titleStack.createEl("span", {
                     cls: "dida-time-block-parent-label",
                     text: `↳ ${parentLabel}`
                 });
             }
+            this.renderTimeBlockChildToggle(item, task);
 
             // Edit title logic
             titleSpan.contentEditable = "false";
@@ -3863,19 +3986,26 @@ export class TaskView extends ItemView {
             const block = container.createDiv("dida-time-block-task");
             block.setAttribute("data-task-id", task.id);
             block.setAttribute("data-column", column.toString());
+            const subtaskDepth = this.getTimeBlockDepth(task);
+            if (subtaskDepth > 0) {
+                block.classList.add("dida-time-block-subtask");
+            }
             block.setCssStyles({
                 top: topPct + "%",
                 height: heightPct + "%",
                 backgroundColor: this.getTaskColor(task)
             });
+            const subtaskIndent = 12 * subtaskDepth;
             block.setCssStyles({
-                left: column === 0 ? "50px" : "calc(50% + 25px + 2.5px)",
-                width: "calc(50% - 25px - 2.5px)"
+                left: column === 0 ? `${50 + subtaskIndent}px` : `calc(50% + ${25 + subtaskIndent}px + 2.5px)`,
+                width: `calc(50% - ${25 + subtaskIndent}px - 2.5px)`
             });
 
             const content = block.createDiv("dida-time-block-task-content");
             const cb = content.createEl("input", { type: "checkbox" });
             cb.checked = task.status === 2;
+            const priorityClass = (task.priority || 0) === 5 ? "dida-priority-high" : (task.priority || 0) === 3 ? "dida-priority-medium" : (task.priority || 0) === 1 ? "dida-priority-low" : "";
+            if (priorityClass) cb.classList.add(priorityClass);
             cb.setCssStyles({ marginRight: "8px", flexShrink: "0" });
             cb.onchange = async (e) => {
                 e.stopPropagation();
@@ -3902,13 +4032,14 @@ export class TaskView extends ItemView {
 
             const titleDiv = block.createDiv("dida-time-block-task-title");
             this.renderTaskTitleContent(titleDiv, task.title || "");
-            const parentLabel = this.getTaskParentLabel(task);
+            const parentLabel = this.shouldShowTimeBlockParentLabel(task) ? this.getTaskParentLabel(task) : "";
             if (parentLabel) {
                 block.createDiv({
                     cls: "dida-time-block-parent-label",
                     text: `↳ ${parentLabel}`
                 });
             }
+            this.renderTimeBlockChildToggle(block, task);
             titleDiv.contentEditable = "true";
             titleDiv.setCssStyles({
                 outline: "none",
