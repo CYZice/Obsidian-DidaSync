@@ -310,6 +310,35 @@ export class NoteSyncManager {
         if (record && this.isDuplicateLocalFileError(record.error)) {
             throw new Error(record.error || DUPLICATE_LOCAL_FILE_ERROR);
         }
+
+        // A synced note keeps its didaNoteId in frontmatter when the user
+        // renames the file. Re-link that record before the deletion tracker can
+        // treat the old path as a missing file.
+        if (record) {
+            const recordFile = record.path
+                ? this.app.vault.getAbstractFileByPath(normalizePath(record.path))
+                : null;
+            if (!(recordFile instanceof TFile)) {
+                const matches = await this.findLocalFilesByDidaId(didaId);
+                if (matches.length > 1) {
+                    const primary = matches[0];
+                    this.upsertRecord(
+                        note,
+                        primary.file.path,
+                        this.hashMarkdownBody(primary.parsed.body),
+                        "error",
+                        DUPLICATE_LOCAL_FILE_ERROR
+                    );
+                    throw new Error(DUPLICATE_LOCAL_FILE_ERROR);
+                }
+                if (matches.length === 1) {
+                    record.path = matches[0].file.path;
+                    this.mergeRecord(record);
+                    await this.plugin.saveSettings();
+                }
+            }
+        }
+
         if (record && this.localDeletionTracker.list().some(candidate => candidate.id === `note:${didaId}`)) {
             return "skipped";
         }
