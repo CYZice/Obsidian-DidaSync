@@ -3553,24 +3553,24 @@ label+.dida-project-select {
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    gap: 1px;
-    margin-top: 2px;
-    font-size: 8px;
+    gap: 2px;
+    margin-top: 3px;
+    font-size: 10px;
     color: var(--text-muted);
     line-height: 1;
-    min-height: 8px;
+    min-height: 10px;
 }
 
 .dida-timeline-task-dots-row {
     display: flex;
     justify-content: center;
     align-items: center;
-    gap: 1px;
+    gap: 2px;
     line-height: 1;
 }
 
 .dida-timeline-task-dot {
-    font-size: 10px;
+    font-size: 13px;
     color: var(--text-muted);
     line-height: 1;
     transition: color 0.2s ease;
@@ -3579,11 +3579,11 @@ label+.dida-project-select {
 
 /* 已完成任务在时间线上的小点*/
 .dida-timeline-task-dot-completed {
-    color: #ff4b0040;
+    color: #ff4b0080;
 }
 
 .dida-timeline-task-more {
-    font-size: 9px;
+    font-size: 12px;
     color: var(--text-muted);
     line-height: 1;
     margin-left: 1px;
@@ -3599,7 +3599,7 @@ label+.dida-project-select {
 
 /* 选中日期下，覆盖上面的通用颜色设置 */
 .dida-timeline-date-item.dida-timeline-selected .dida-timeline-task-dot-completed {
-    color: #ff4b0040;
+    color: #ff4b0080;
 }
 
 /* 今天状态下的任务数量指示器 */
@@ -3611,7 +3611,7 @@ label+.dida-project-select {
 
 /* 今天状态下 */
 .dida-timeline-date-item.dida-timeline-today .dida-timeline-task-dot-completed {
-    color: #ff4b0040;
+    color: #ff4b0080;
 }
 
 /* 时间线容器样式 */
@@ -6024,3 +6024,41 @@ label+.dida-project-select {
 .theme-dark .dida-time-block-task-content input[type="checkbox"]:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low) {
     border-color: rgb(255 255 255 / 55%) !important;
 }
+/* ============================================================
+   时间线日历弹窗（TimelineViewModal）顶部月份导航
+   1) 月份标题与下面的星期 / 日期行之间留出间距
+   2) 左右箭头向中间收拢，围绕月份标题居中；「收起/展开」固定在右侧
+   ============================================================ */
+.dida-timeline-month-nav {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin: 0 10px 12px;
+}
+
+.dida-timeline-month-nav .dida-timeline-month-display {
+    flex: 0 0 auto;
+    min-width: 120px;
+    text-align: center;
+}
+
+.dida-timeline-month-nav .dida-timeline-nav-btn {
+    flex: 0 0 auto;
+}
+
+.dida-timeline-month-nav .dida-timeline-expand-btn {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    white-space: nowrap;
+}
+
+/* 时间线日历：每行单独绘制的竖线向下多延伸一段，跨过行间距（1px 边框 + 8px margin + 1px 边框），
+   让相邻两段接上，视觉上成为一条连续的竖线（圆点仍压在线上）。 */
+.dida-timeline-element-container::after {
+    bottom: -10px;
+}
+
