@@ -5319,7 +5319,7 @@ label+.dida-project-select {
 /* 任务操作菜单样式 */
 .tooltip.dida-native-task-tooltip {
     font-size: 11px;
-    opacity: 0.88;
+    color: rgb(250 250 250 / 88%);
 }
 
 .dida-native-task-action-widget {
