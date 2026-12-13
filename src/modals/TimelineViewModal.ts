@@ -1,4 +1,4 @@
-import { App, Menu, Notice } from 'obsidian';
+import { App, Menu, Notice, Platform } from 'obsidian';
 import DidaSyncPlugin from '../main';
 import { formatYearMonth, resolveUiLocale } from '../i18n';
 import { resolveTaskIndex } from '../taskIndex';
@@ -916,10 +916,12 @@ export class TimelineViewModal {
             if (tab === "check-items-tab" && currentTask.items && currentTask.items.length > 0) {
                 window.setTimeout(() => checkSection.scrollIntoView({ block: "nearest" }), 60);
             }
-            window.setTimeout(() => {
-                titleInput.focus();
-                titleInput.select();
-            }, 100);
+            if (!Platform.isMobile) {
+                window.setTimeout(() => {
+                    titleInput.focus();
+                    titleInput.select();
+                }, 100);
+            }
         }
     }
 
