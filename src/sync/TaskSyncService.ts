@@ -633,6 +633,7 @@ export class TaskSyncService {
             const successfulProjects = new Set<string>();
             const expectedProjects = new Set<string>();
             let updatedCount = 0;
+            const completionChanges: Array<{ task: DidaTask; completed: boolean; completedTime: string | null }> = [];
             const projectMap = new Map<string, any>();
             try {
                 const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl("/project"));
@@ -817,14 +818,17 @@ export class TaskSyncService {
                                 this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
                             }
                         }
+                        const wasCompleted = local.status === 2;
+                        let remoteCompletedTime: string | null = null;
                         if (remote.status !== undefined && remote.status !== local.status) {
                             local.status = remote.status;
+                            local.completed = remote.status === 2;
                             changed = true;
                         }
                         if (remote.status === 2) {
-                            const completed = normalizeRemoteCompletedTime(remote.completedTime);
+                            remoteCompletedTime = normalizeRemoteCompletedTime(remote.completedTime);
                             const previousCompletedTime = local.completedTime || null;
-                            if (completed) local.completedTime = completed;
+                            if (remoteCompletedTime) local.completedTime = remoteCompletedTime;
                             else ensureTaskCompletedTime(local);
                             if ((local.completedTime || null) !== previousCompletedTime) changed = true;
                         } else if (local.completedTime) {
@@ -876,9 +880,20 @@ export class TaskSyncService {
                             if (remote.etag) local.etag = remote.etag;
                             await this.plugin.saveSettings();
                             updatedCount++;
+                            const completed = local.status === 2;
+                            if (wasCompleted !== completed) {
+                                completionChanges.push({ task: local, completed, completedTime: remoteCompletedTime });
+                            }
                         }
                     }
                 }
+            }
+
+            // Every task in the snapshot, including any children, has been updated and saved.
+            for (const { task, completed, completedTime } of completionChanges) {
+                if (this.plugin.isNoteSyncTaskLike(task) || (task.status === 2) !== completed) continue;
+                if (completed) this.plugin.notifyRemoteTaskCompleted(task, completedTime);
+                else this.plugin.emitTaskUncompletedEvent(task);
             }
 
             const clearedNotePendingCount = this.clearPendingOperationsForNoteItems();
@@ -955,6 +970,7 @@ export class TaskSyncService {
     }
 
     async markExtraTasksAsCompleted(tasks: any[]) {
+        const completedTasks: Array<{ task: DidaTask; completedTime: string | null }> = [];
         const count = await reconcileMissingRemoteTasks({
             localTasks: this.plugin.settings.tasks,
             activeRemoteTasks: tasks,
@@ -968,9 +984,15 @@ export class TaskSyncService {
             },
             verifyTask: task => this._verifySingleDidaTaskStatus(task.projectId, task.didaId as string) as Promise<RemoteTaskVerification>,
             verifyBudget: { value: REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC },
+            onRemoteCompleted: (task, completedTime) => {
+                completedTasks.push({ task, completedTime });
+            },
             translate: (key, params) => this.plugin.t(key, params)
         });
         if (count > 0) await this.plugin.saveSettings();
+        for (const { task, completedTime } of completedTasks) {
+            if (task.status === 2) this.plugin.notifyRemoteTaskCompleted(task, completedTime);
+        }
         return count;
     }
 

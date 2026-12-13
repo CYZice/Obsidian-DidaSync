@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import Module from "node:module";
+import type { DidaTask } from "../src/types";
 import { MessageKey, MessageParams, ResolvedLanguage, translate } from "../src/i18n";
 
 function withTestTranslator<T extends object>(plugin: T, language: ResolvedLanguage = "en"): T & { t: (key: MessageKey, params?: MessageParams) => string } {
@@ -154,6 +155,49 @@ async function run() {
     assert.deepEqual(statuses, ["同步中...", "同步失败"], "failed remote pulls should expose the failure status");
     assert.equal(cleanupCalled, false, "failed remote pulls should not run missing-task cleanup");
     assert.equal(syncManager.isSyncing, false, "a failed sync should release the sync lock");
+
+    const snapshotParent: DidaTask = { id: "parent", didaId: "parent", title: "Parent", projectId: "inbox", content: "", status: 0 };
+    const snapshotChild: DidaTask = { id: "child", didaId: "child", title: "Child", parentId: "parent", projectId: "inbox", content: "", status: 0 };
+    const snapshotTasks = [snapshotParent, snapshotChild];
+    const completedTime = new Date().toISOString();
+    const remoteSnapshot = [
+        { ...snapshotParent, status: 2, completedTime, items: [{ id: "item", title: "Updated checklist", status: 1 }] },
+        { ...snapshotChild, status: 2, completedTime }
+    ];
+    const snapshotEvents: string[] = [];
+    const reopened: string[] = [];
+    let savedStatuses: number[] = [];
+    const snapshotPlugin = {
+        ...syncPlugin,
+        settings: { ...syncPlugin.settings, tasks: snapshotTasks, reverseCompletionMeta: {}, syncConsistencyMeta: {} },
+        apiClient: {
+            ...syncPlugin.apiClient,
+            async makeAuthenticatedRequest(url: string) {
+                return { ok: true, status: 200, async json() { return url.endsWith("/project/inbox/task") ? remoteSnapshot : []; } };
+            }
+        },
+        async saveSettings() { savedStatuses = snapshotTasks.map(task => task.status); },
+        notifyRemoteTaskCompleted(task: typeof snapshotParent, time: string) {
+            assert.deepEqual(savedStatuses, [2, 2]);
+            assert.equal(time, completedTime);
+            if (task === snapshotParent) {
+                assert.equal(task.items?.[0]?.status, 1, "the parent event should see the updated checklist");
+                assert.equal(snapshotChild.status, 2, "the parent event should see the child updated later in the snapshot");
+            }
+            snapshotEvents.push(task.id);
+        },
+        emitTaskUncompletedEvent(task: typeof snapshotParent) {
+            assert.deepEqual(savedStatuses, [0, 2]);
+            reopened.push(task.id);
+        }
+    };
+    const snapshotManager = new SyncManager(withTestTranslator(snapshotPlugin) as any);
+    await snapshotManager.syncFromDidaList();
+    assert.deepEqual(snapshotEvents, ["parent", "child"]);
+    remoteSnapshot[0].status = 0;
+    await snapshotManager.syncFromDidaList();
+    assert.deepEqual(reopened, ["parent"]);
+    assert.equal(snapshotEvents.length, 2, "unchanged completion should not be announced again");
 
     const partialTask = {
         id: "local-b",
@@ -386,32 +430,44 @@ async function run() {
     assert.equal(deletedTask.remoteDeleted, true, "a verified 404 should be classified as a remote deletion");
     assert.equal(verifyCalls, 1);
 
-    const remotelyCompletedTask = {
+    const remotelyCompletedTask: DidaTask = {
         id: "local-completed",
         didaId: "remote-completed",
         projectId: "p1",
         status: 0,
+        title: "Completed history",
+        content: "",
         updatedAt: new Date().toISOString()
     };
     let completedVerificationCalls = 0;
+    const completedChecklists: Array<DidaTask["items"]> = [];
+    let savedStatus = 0;
     const completedPlugin = {
         settings: { accessToken: "token", tasks: [remotelyCompletedTask], pendingSyncOperations: [], reverseCompletionMeta: {}, syncConsistencyMeta: {} },
         apiClient: {
             async getCompletedTasks() {
                 completedVerificationCalls++;
-                return [{ id: "remote-completed", completedTime: "2026-08-29T12:00:00+0800" }];
+                return [{
+                    id: "remote-completed", completedTime: "2026-08-29T12:00:00+0800",
+                    items: [{ id: "item", title: "Finished checklist", status: 1 }]
+                }];
             }
         },
         isNoteSyncTaskLike() { return false; },
         updateStatusBar() { },
         refreshTaskView() { },
-        async saveSettings() { },
+        async saveSettings() { savedStatus = remotelyCompletedTask.status; },
+        notifyRemoteTaskCompleted(task: typeof remotelyCompletedTask) {
+            assert.equal(savedStatus, 2);
+            completedChecklists.push(task.items);
+        },
         isReverseUpdating: false
     };
     const completedManager = new SyncManager(withTestTranslator(completedPlugin, "zh") as any);
     await completedManager.markExtraTasksAsCompleted([]);
     assert.equal(remotelyCompletedTask.status, 2, "completed history should win over deletion classification");
     assert.equal(remotelyCompletedTask.remoteDeleted, false);
+    assert.deepEqual(completedChecklists[0], [{ id: "item", title: "Finished checklist", status: 1 }]);
     assert.ok(completedVerificationCalls > 0);
 
     console.log("repeat task cloud authority regression test passed");

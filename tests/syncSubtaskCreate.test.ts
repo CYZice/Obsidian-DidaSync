@@ -49,6 +49,7 @@ async function run() {
         },
         saveSettingsCalls: 0,
         async saveSettings() { this.saveSettingsCalls++; },
+        notifyRemoteTaskCompleted() { },
         apiClient: {
             buildApiUrl,
             async getCompletedTasks() { return []; },
