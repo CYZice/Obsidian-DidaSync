@@ -297,26 +297,12 @@ export class TimelineViewModal {
 
         if (totalCount > 0) {
             const countDiv = item.createDiv("dida-timeline-task-count");
-            countDiv.setCssStyles({
-                display: "flex",
-                justifyContent: "center",
-                alignItems: "center",
-                gap: "2px",
-                fontSize: "8px",
-                color: "var(--text-muted)",
-                lineHeight: "1"
-            });
 
             const maxDots = 10;
             if (totalCount > maxDots) {
                 countDiv.createEl("span", {
                     text: "+" + totalCount,
                     cls: "dida-timeline-task-more"
-                }).setCssStyles({
-                    fontSize: "7px",
-                    color: "var(--text-muted)",
-                    lineHeight: "1",
-                    fontWeight: "bold"
                 });
             } else {
                 const rows = Math.ceil(Math.min(totalCount, maxDots) / 5);
@@ -325,13 +311,6 @@ export class TimelineViewModal {
 
                 for (let r = 0; r < rows; r++) {
                     const rowDiv = countDiv.createDiv("dida-timeline-task-dots-row");
-                    rowDiv.setCssStyles({
-                        display: "flex",
-                        justifyContent: "center",
-                        alignItems: "center",
-                        gap: "1px",
-                        lineHeight: "1"
-                    });
 
                     const start = r * 5;
                     const end = Math.min(start + 5, Math.min(totalCount, maxDots));
@@ -349,11 +328,6 @@ export class TimelineViewModal {
                         }
 
                         const dot = rowDiv.createEl("span", { text: "•", cls: cls });
-                        dot.setCssStyles({
-                            fontSize: "10px",
-                            lineHeight: "1",
-                            fontWeight: "bold"
-                        });
                         if (isDone) dot.title = this.plugin.t("timeline.completedDot");
                     }
                 }
