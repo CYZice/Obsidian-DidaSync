@@ -4818,7 +4818,7 @@ export class TaskView extends ItemView {
             this.lastPopupClose = { anchor, at: Date.now() };
         });
         const rect = anchor.getBoundingClientRect();
-        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 }, anchor.ownerDocument);
     }
 
     private buildPriorityMenuTitle(label: string, kind: string): DocumentFragment {
