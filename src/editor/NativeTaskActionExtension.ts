@@ -23,7 +23,6 @@ class NativeTaskActionWidget extends WidgetType {
         button.type = "button";
         button.className = "dida-native-task-action-widget";
         button.setAttribute("aria-label", this.t(this.linked ? "nativeTask.openActions" : "nativeTask.addToDida"));
-        button.title = this.t(this.linked ? "nativeTask.openActions" : "nativeTask.addToDida");
         setIcon(button, this.linked ? "circle-check" : "circle-plus");
         button.onclick = event => {
             event.preventDefault();
