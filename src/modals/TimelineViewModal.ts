@@ -462,7 +462,7 @@ export class TimelineViewModal {
             cb.onchange = debounce(async () => {
                 const idx = this.plugin.settings.tasks.findIndex(t => t.didaId === task.didaId || t.id === task.id);
                 if (idx !== -1) {
-                    await this.plugin.toggleTask(idx);
+                    await this.plugin.toggleTask(idx, { playSound: true });
                     if (cb.checked) {
                         titleSpan.classList.remove("dida-timeline-task-title");
                         titleSpan.classList.add("dida-timeline-task-completed");
@@ -590,7 +590,7 @@ export class TimelineViewModal {
             cb.onchange = async () => {
                 const idx = this.plugin.settings.tasks.findIndex(t => t.didaId === task.didaId);
                 if (idx !== -1) {
-                    await this.plugin.toggleTask(idx);
+                    await this.plugin.toggleTask(idx, { playSound: true });
                     if (cb.checked) {
                         titleSpan.classList.remove("dida-timeline-task-title");
                         titleSpan.classList.add("dida-timeline-task-completed");

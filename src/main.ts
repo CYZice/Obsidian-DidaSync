@@ -1,4 +1,5 @@
 import { Editor, EditorPosition, getIconIds, getLanguage, MarkdownView, Menu, Modal, Notice, Platform, Plugin, setIcon, TFile, normalizePath } from 'obsidian';
+import { COMPLETION_SOUND_DATA_URI } from "./completion-sound";
 import { localizedProjectName, MessageKey, MessageParams, ResolvedLanguage, resolveUiLanguage, translate } from './i18n';
 import { DidaApiClient } from './api/DidaApiClient';
 import { RRuleParser } from './core/RRuleParser';
@@ -68,6 +69,7 @@ try {
 } catch (e) { }
 
 export default class DidaSyncPlugin extends Plugin {
+    private completionAudio: HTMLAudioElement | null = null;
     settings: DidaSyncSettings;
     apiClient: DidaApiClient;
     syncManager: SyncManager;
@@ -253,6 +255,12 @@ export default class DidaSyncPlugin extends Plugin {
     async onunload() {
         if (this.mcpServerManager) {
             await this.mcpServerManager.stop();
+        }
+        if (this.completionAudio) {
+            this.completionAudio.pause();
+            this.completionAudio.removeAttribute("src");
+            this.completionAudio.load();
+            this.completionAudio = null;
         }
         this.clearAutoSync();
         this.syncManager?.dispose();
@@ -2450,7 +2458,19 @@ export default class DidaSyncPlugin extends Plugin {
         return this.syncManager.updateTaskInDidaList(task);
     }
 
-    async toggleTask(index: number) {
+    private playTaskCompletionSound() {
+        if (this.settings.completionSoundEnabled !== true) return;
+
+        const path = this.settings.completionSoundPath.trim();
+        const file = path ? this.app.vault.getAbstractFileByPath(normalizePath(path)) : null;
+        const src = file instanceof TFile ? this.app.vault.getResourcePath(file) : COMPLETION_SOUND_DATA_URI;
+        const audio = this.completionAudio ??= new Audio();
+        if (audio.getAttribute("src") !== src) audio.src = src;
+        audio.currentTime = 0;
+        void audio.play().catch(() => { /* Audio playback must not interrupt task completion. */ });
+    }
+
+    async toggleTask(index: number, { playSound = false } = {}) {
         const task = this.settings.tasks[index];
         if (task) {
             const wasCompleted = task.status === 2;
@@ -2464,7 +2484,7 @@ export default class DidaSyncPlugin extends Plugin {
                 ensureTaskCompletedTime(task);
                 task.completed = true;
                 this.upsertCompletedTaskCache(task);
-
+                if (playSound) this.playTaskCompletionSound();
             }
 
             task.updatedAt = new Date().toISOString();

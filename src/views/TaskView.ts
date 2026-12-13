@@ -3654,7 +3654,7 @@ export class TaskView extends ItemView {
             checkbox.onchange = async () => {
                 const idx = this.resolveTaskOriginalIndex(task);
                 if (idx !== -1) {
-                    await this.plugin.toggleTask(idx);
+                    await this.plugin.toggleTask(idx, { playSound: true });
                     this.renderTaskList();
                 } else {
                     new Notice(this.t("taskView.notFoundToggle"));
@@ -4144,7 +4144,7 @@ export class TaskView extends ItemView {
                 e.stopPropagation();
                 const idx = this.plugin.settings.tasks.findIndex(t => task.didaId === t.didaId);
                 if (idx !== -1) {
-                    await this.plugin.toggleTask(idx);
+                    await this.plugin.toggleTask(idx, { playSound: true });
                     this.renderTaskList();
                 }
             };
@@ -4448,7 +4448,7 @@ export class TaskView extends ItemView {
 
 
     async toggleTask(index: number) {
-        await this.plugin.toggleTask(index);
+        await this.plugin.toggleTask(index, { playSound: true });
         this.renderTaskList();
     }
 
