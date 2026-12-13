@@ -41,6 +41,11 @@ export class UISettingsView extends AbstractSettingsView {
             await this.plugin.saveSettings();
             this.plugin.refreshTaskView();
         }));
+        new Setting(containerEl).setName(t("settings.views.hideAllDayTimeRange.name")).setDesc(t("settings.views.hideAllDayTimeRange.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.hideAllDayTimeRange === true).onChange(async value => {
+            this.plugin.settings.hideAllDayTimeRange = value;
+            await this.plugin.saveSettings();
+            this.plugin.refreshTaskView();
+        }));
 
         containerEl.createEl("h3", { text: t("settings.views.calendarHeading") });
         const defaultCalendarMode = this.plugin.settings.defaultCalendarMode === "month" || this.plugin.settings.defaultCalendarMode === "year" ? this.plugin.settings.defaultCalendarMode : "day";
