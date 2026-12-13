@@ -534,7 +534,7 @@ const en = {
     "taskView.addTaskOnDate": "Add a task on {date}",
     "taskView.completedNotRefreshed": "Completed tasks were not refreshed: {message}",
     "taskView.dayCompletionSummary": "{pending} unfinished, {completed} completed",
-    "taskView.completedOnlyInMonth": "This completed task comes from a remote record and can only be viewed in the month calendar",
+    "taskView.calendarMoreTasks": "{date}: view {count} more",
     "taskView.setTime": "Click to set the time",
     "taskView.linkedFiles": "{count} files",
     "taskView.unlinkMarkdown": "Remove task links from Markdown files",
@@ -1438,7 +1438,7 @@ const zh: Record<MessageKey, string> = {
     "taskView.addTaskOnDate": "在{date}添加任务",
     "taskView.completedNotRefreshed": "已完成任务未刷新：{message}",
     "taskView.dayCompletionSummary": "{pending} 个未完成，{completed} 个已完成",
-    "taskView.completedOnlyInMonth": "这条已完成任务来自远端记录，当前只能在月历中查看",
+    "taskView.calendarMoreTasks": "查看{date}的另外 {count} 项任务",
     "taskView.setTime": "点击设置时间",
     "taskView.linkedFiles": "{count}个文件",
     "taskView.unlinkMarkdown": "删除markdown文件中的任务链接",
@@ -1837,7 +1837,7 @@ export function resolveUiLocale(language: ResolvedLanguage): string {
 }
 
 export function translate(language: ResolvedLanguage, key: MessageKey, params?: MessageParams): string {
-    const template = messages[language][key] || messages.en[key] || key;
+    const template = messages[language][key] ?? messages.en[key] ?? key;
     if (!params) return template;
     return template.replace(/\{(\w+)\}/g, (match, name: string) => {
         const value = params[name];
