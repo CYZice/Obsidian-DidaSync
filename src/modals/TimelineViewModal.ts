@@ -4,7 +4,7 @@ import { formatYearMonth, resolveUiLocale } from '../i18n';
 import { resolveTaskIndex } from '../taskIndex';
 import { getDidaTaskPath, getDidaTaskTreeKeys } from '../taskTree';
 import { DidaTask, INBOX_PROJECT_NAME } from '../types';
-import { debounce, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
+import { createTaskDetailCheckbox, debounce, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
 import { AddTaskModal } from './AddTaskModal';
 import { DatePickerModal } from './DatePickerModal';
 
@@ -718,8 +718,7 @@ export class TimelineViewModal {
                 if (currentTask.items && currentTask.items.length > 0) {
                     currentTask.items.forEach((checkItem: any, idx: number) => {
                         const itemDiv = checkList.createDiv("dida-check-item dida-task-detail-check-item");
-                        const cb = itemDiv.createEl("input", { type: "checkbox" });
-                        cb.checked = checkItem.status === 1;
+                        const cb = createTaskDetailCheckbox(itemDiv, checkItem.status === 1, checkItem.title || this.plugin.t("timeline.checkItemPlaceholder"));
                         const input = itemDiv.createEl("input", {
                             type: "text",
                             value: checkItem.title,
@@ -741,6 +740,7 @@ export class TimelineViewModal {
                         };
                         input.onchange = () => {
                             checkItem.title = input.value;
+                            cb.setAttribute("aria-label", checkItem.title || this.plugin.t("timeline.checkItemPlaceholder"));
                             currentTask.items[idx] = checkItem;
                             this.plugin.saveSettings();
                             this.plugin.updateTaskInDidaList(currentTask);

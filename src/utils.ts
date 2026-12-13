@@ -125,6 +125,18 @@ export function setIconElement(element: HTMLElement, icon: IconName) {
     setIcon(element, icon);
 }
 
+export function createTaskDetailCheckbox(row: HTMLElement, checked: boolean, label: string): HTMLInputElement {
+    const control = row.createSpan("dida-task-detail-checkbox");
+    const checkbox = control.createEl("input", { type: "checkbox", attr: { "aria-label": label } });
+    checkbox.checked = checked;
+
+    const uncheckedIcon = control.createSpan({ cls: "dida-task-detail-checkbox-icon", attr: { "aria-hidden": "true" } });
+    const checkedIcon = control.createSpan({ cls: "dida-task-detail-checkbox-icon is-checked", attr: { "aria-hidden": "true" } });
+    setIcon(uncheckedIcon, "circle");
+    setIcon(checkedIcon, "circle-check");
+    return checkbox;
+}
+
 export function setTextWithIcon(
     element: HTMLElement,
     text: string,
