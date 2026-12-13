@@ -220,16 +220,40 @@ function formatPriority(priority?: number): string {
     return "";
 }
 
+const repeatWeekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const repeatMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function repeatMonthDay(text: string): number | undefined {
+    const match = text.match(/^ on (?:the )?(\d{1,2})(?:st|nd|rd|th)\b/);
+    const day = Number(match?.[1]);
+    if (day >= 1 && day <= 31) return day;
+}
+
+function formatRepeatMonthDay(day: number): string {
+    if (!(day >= 1 && day <= 31)) return "";
+    const suffix = [11, 12, 13].includes(day) ? "th" : (["th", "st", "nd", "rd"][day % 10] || "th");
+    return " on the " + day + suffix;
+}
+
 export function tasksRepeatToRRule(text: string): string | null {
     const normalized = text.trim().toLowerCase();
-    const match = normalized.match(/^every\s+(?:(\d+)\s+)?(day|days|week|weeks|month|months|year|years)\b/);
+    const match = normalized.match(/^every\s+(?:(\d+)\s+)?([a-z]+)\b/);
     if (!match) return null;
     const interval = parseInt(match[1] || "1", 10) || 1;
     const unit = match[2];
-    if (unit.startsWith("day")) return `RRULE:FREQ=DAILY;INTERVAL=${interval}`;
-    if (unit.startsWith("week")) return `RRULE:FREQ=WEEKLY;INTERVAL=${interval}`;
-    if (unit.startsWith("month")) return `RRULE:FREQ=MONTHLY;INTERVAL=${interval}`;
-    if (unit.startsWith("year")) return `RRULE:FREQ=YEARLY;INTERVAL=${interval}`;
+    const details = normalized.slice(match[0].length);
+    if (unit === "day" || unit === "days") return "RRULE:FREQ=DAILY;INTERVAL=" + interval;
+    if (unit === "week" || unit === "weeks") {
+        const weekday = details.match(/^ on ([a-z]+)\b/)?.[1];
+        const day = repeatWeekdays.find(name => name.toLowerCase() === weekday);
+        return "RRULE:FREQ=WEEKLY;INTERVAL=" + interval + (day ? ";BYDAY=" + day.slice(0, 2).toUpperCase() : "");
+    }
+    const day = repeatMonthDay(details);
+    const monthDay = day ? ";BYMONTHDAY=" + day : "";
+    if (unit === "month" || unit === "months") return "RRULE:FREQ=MONTHLY;INTERVAL=" + interval + monthDay;
+    if (unit === "year" || unit === "years") return "RRULE:FREQ=YEARLY;INTERVAL=" + interval;
+    const month = repeatMonths.findIndex(name => name.toLowerCase() === unit) + 1;
+    if (month) return "RRULE:FREQ=YEARLY;INTERVAL=" + interval + ";BYMONTH=" + month + monthDay;
     return null;
 }
 
@@ -244,5 +268,16 @@ export function rruleToTasksRepeat(rrule: string | null | undefined): string | n
     const interval = parseInt(rules.INTERVAL || "1", 10) || 1;
     const unit = rules.FREQ === "DAILY" ? "day" : rules.FREQ === "WEEKLY" ? "week" : rules.FREQ === "MONTHLY" ? "month" : rules.FREQ === "YEARLY" ? "year" : null;
     if (!unit) return null;
-    return interval === 1 ? `every ${unit}` : `every ${interval} ${unit}s`;
+    const base = interval === 1 ? "every " + unit : "every " + interval + " " + unit + "s";
+    if (unit === "week") {
+        const day = repeatWeekdays.find(name => name.slice(0, 2).toUpperCase() === rules.BYDAY);
+        return day ? base + " on " + day : base;
+    }
+    const monthDay = formatRepeatMonthDay(Number(rules.BYMONTHDAY));
+    if (unit === "month") return base + monthDay;
+    if (unit === "year") {
+        const month = repeatMonths[Number(rules.BYMONTH) - 1];
+        if (month) return "every " + (interval === 1 ? "" : interval + " ") + month + monthDay;
+    }
+    return base;
 }

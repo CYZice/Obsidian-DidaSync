@@ -173,4 +173,17 @@ const didaId = "6a24462bc500bf31a90ce7dd";
     assert.ok(lines.every(line => line.startsWith("> - [x]")));
 }
 
+{
+    const repeats = [
+        ["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU", "every 2 weeks on Tuesday"],
+        ["RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=21", "every month on the 21st"],
+        ["RRULE:FREQ=YEARLY;INTERVAL=2;BYMONTH=3;BYMONTHDAY=12", "every 2 March on the 12th"]
+    ];
+    for (const [repeatFlag, text] of repeats) {
+        const line = formatTaskLine("- [ ] Review", { repeatFlag });
+        assert.ok(line.endsWith("🔁 " + text), line);
+        assert.equal(parseTaskLine(line)?.repeatFlag, repeatFlag);
+    }
+}
+
 console.log("taskLineFormat tests passed");

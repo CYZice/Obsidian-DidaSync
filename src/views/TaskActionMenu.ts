@@ -1,6 +1,7 @@
 import { App, Editor, EditorPosition } from "obsidian";
 import { RRuleParser } from "../core/RRuleParser";
 import DidaSyncPlugin from "../main";
+import { CompactRepeatSettings } from "../modals/CompactRepeatSettings";
 import { TaskSchedulePicker } from "../modals/TaskSchedulePicker";
 import { parseTaskLine, tasksRepeatToRRule } from "../taskLineFormat";
 
@@ -282,6 +283,7 @@ export class TaskActionMenu {
 
     bindEvents() {
         this.keyHandler = (e: KeyboardEvent) => {
+            if (CompactRepeatSettings.activeWithin(this.menuElement)) return;
             if ("Escape" === e.key) {
                 e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
                 this.close();
@@ -320,6 +322,7 @@ export class TaskActionMenu {
     close() {
         if (!this.isOpen) return;
 
+        CompactRepeatSettings.activeWithin(this.menuElement)?.close();
         this.detectAndSyncChanges();
 
         if (this.keyHandler) {

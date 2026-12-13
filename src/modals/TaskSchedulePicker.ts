@@ -58,7 +58,10 @@ export class ScopedPopup {
             if (this.overlay) this.overlay.onclick = () => this.close();
             this.container.onclick = event => event.stopPropagation();
             this.escapeHandler = event => {
-                if (event.key === "Escape") this.close();
+                if (event.key !== "Escape" || CompactRepeatSettings.activeWithin(this.container)) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                this.close();
             };
             this.repositionHandler = () => this.position();
             this.outsidePointerHandler = event => {
@@ -72,7 +75,7 @@ export class ScopedPopup {
             this.visibilityHandler = () => {
                 if (document.visibilityState === "hidden") this.close();
             };
-            document.addEventListener("keydown", this.escapeHandler);
+            document.addEventListener("keydown", this.escapeHandler, true);
             document.addEventListener("pointerdown", this.outsidePointerHandler, true);
             document.addEventListener("visibilitychange", this.visibilityHandler);
             window.addEventListener("resize", this.repositionHandler, { passive: true });
@@ -122,7 +125,8 @@ export class ScopedPopup {
     }
 
     close(): void {
-        if (this.escapeHandler) document.removeEventListener("keydown", this.escapeHandler);
+        CompactRepeatSettings.activeWithin(this.container)?.close();
+        if (this.escapeHandler) document.removeEventListener("keydown", this.escapeHandler, true);
         if (this.outsidePointerHandler) document.removeEventListener("pointerdown", this.outsidePointerHandler, true);
         if (this.visibilityHandler) document.removeEventListener("visibilitychange", this.visibilityHandler);
         if (this.repositionHandler) {
@@ -309,7 +313,7 @@ export class TaskSchedulePicker {
         repeatRow.onclick = () => new CompactRepeatSettings(this.app, this.plugin, rule => {
             this.state.repeatFlag = rule;
             if (this.repeatLabel) this.repeatLabel.textContent = rule ? this.t("repeat.set") : this.t("repeat.title");
-        }, repeatRow).show();
+        }, repeatRow, this.state.repeatFlag || "").show();
         if (this.dateOnly) repeatRow.setCssStyles({ display: "none" });
         repeatRow.disabled = !this.state.isScheduled;
 
