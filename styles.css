@@ -1141,20 +1141,47 @@
 }
 
 .dida-task-count-base {
-    font-size: 0.8em;
-    margin-left: 2px;
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 2px;
+    justify-content: center;
+    flex: 0 0 auto;
+    gap: 3px;
+    min-height: 22px;
+    padding: 0 3px;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.dida-task-count-base span {
+    display: inline-flex;
+    align-items: center;
+}
+
+.dida-task-count-base svg {
+    width: 12px;
+    height: 12px;
+}
+
+button.dida-task-count-base {
+    height: auto;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    color: var(--text-muted);
     cursor: pointer;
 }
 
-.dida-task-count-sub {
-    color: #666;
+button.dida-task-count-base:hover,
+button.dida-task-count-base:focus-visible {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
 }
 
-.dida-task-count-child {
-    color: #0066cc;
+.dida-task-count-base[hidden] {
+    display: none;
 }
 
 .dida-inline-flex-center {
@@ -1886,10 +1913,13 @@
 }
 
 .dida-task-detail-check-items {
+    --dida-check-item-size: 12px;
     display: flex;
     flex-direction: column;
     gap: 2px;
     margin: 2px 0 4px;
+    font-size: var(--dida-check-item-size);
+    line-height: 1.4;
 }
 
 .dida-check-items-list {
@@ -1905,16 +1935,15 @@
 .dida-task-detail-check-item {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 1px 0;
+    gap: 4px;
 }
 
 .dida-task-detail-checkbox {
     position: relative;
     display: inline-grid;
     place-items: center;
-    width: var(--checkbox-size);
-    height: var(--checkbox-size);
+    width: 18px;
+    height: 22px;
     flex-shrink: 0;
 }
 
@@ -1936,8 +1965,8 @@
 }
 
 .dida-task-detail-checkbox-icon svg {
-    width: var(--checkbox-size);
-    height: var(--checkbox-size);
+    width: var(--dida-check-item-size);
+    height: var(--dida-check-item-size);
 }
 
 .dida-task-detail-checkbox-icon.is-checked {
@@ -1956,16 +1985,18 @@
 .dida-task-detail-checkbox > input:focus-visible ~ .dida-task-detail-checkbox-icon {
     outline: 2px solid var(--interactive-accent);
     outline-offset: 2px;
-    border-radius: 50%;
+    border-radius: 3px;
 }
 
-.dida-task-detail-check-input {
+.dida-task-detail-check-item input.dida-task-detail-check-input {
     flex: 1;
     min-width: 0;
+    min-height: 0;
+    height: auto;
     border: none !important;
     background: transparent !important;
     box-shadow: none !important;
-    font-size: 13px;
+    font: inherit;
     padding: 2px 0;
     color: var(--text-normal);
 }
@@ -1977,8 +2008,18 @@
 }
 
 .dida-task-detail-check-delete {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
     opacity: 0.7;
     transition: opacity 0.15s ease;
+}
+
+.dida-task-detail-check-delete svg {
+    width: var(--dida-check-item-size);
+    height: var(--dida-check-item-size);
 }
 
 .dida-task-detail-check-delete:hover,
@@ -1995,8 +2036,9 @@
     box-shadow: none !important;
     border: none !important;
     color: var(--text-muted);
-    font-size: 12px;
-    padding: 2px 2px;
+    font-size: inherit;
+    line-height: inherit;
+    padding: 2px 0;
     cursor: pointer;
     height: auto;
 }
@@ -2007,8 +2049,9 @@
 }
 
 .dida-task-detail-add-check svg {
-    width: 12px;
-    height: 12px;
+    width: var(--dida-check-item-size);
+    height: var(--dida-check-item-size);
+    margin-inline: 3px;
 }
 
 .dida-task-detail-content {
@@ -2926,83 +2969,9 @@ input[type="checkbox"].dida-priority-low:checked {
     background: var(--interactive-accent-hover);
 }
 
-/* 子任务相关样式 */
-.dida-child-task-count {
-    color: #0066cc !important;
-    font-weight: 600;
-    cursor: pointer;
-    transition: color 0.18s ease, background-color 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-    min-height: 18px;
-    padding: 0 2px;
-    border-radius: 6px;
-    background: transparent;
-}
-
-.dida-child-task-count:hover {
-    color: #0052a3 !important;
-    background: color-mix(in srgb, #0066cc 8%, transparent);
-}
-
-.dida-child-task-count.is-collapsed {
-    opacity: 0.72;
-}
-
-.dida-child-task-count.is-interactive:active {
-    transform: translateY(0.5px) scale(0.985);
-}
-
-.dida-child-task-count-static {
-    cursor: default;
-}
-
-.dida-child-task-count-static:hover {
-    color: #0066cc !important;
-    background: transparent;
-}
-
-.dida-child-task-count-icon,
-.dida-child-task-count-chevron {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-}
-
-.dida-child-task-count-icon svg {
-    width: 12px;
-    height: 12px;
-    opacity: 0.88;
-}
-
-.dida-child-task-count-label {
-    display: inline-flex;
-    align-items: center;
-    letter-spacing: -0.01em;
-    line-height: 1;
-    font-size: 0.95em;
-}
-
-.dida-child-task-count-chevron {
-    opacity: 0.58;
-    transform-origin: center;
-    transition: transform 0.18s ease, opacity 0.18s ease;
-}
-
-.dida-child-task-count-chevron svg {
-    width: 11px;
-    height: 11px;
-}
-
-.dida-child-task-count.is-interactive:hover .dida-child-task-count-chevron {
-    opacity: 0.88;
-}
-
-.dida-child-task-count.is-collapsed .dida-child-task-count-chevron {
-    opacity: 0.5;
+.dida-task-count-base .dida-child-task-count-chevron svg {
+    width: 10px;
+    height: 10px;
 }
 
 /* 移除旧的子任务样式，因为现在使用统一的dida-task-item样式 */

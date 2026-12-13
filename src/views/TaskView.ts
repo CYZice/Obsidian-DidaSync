@@ -13,7 +13,7 @@ import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeInd
 import { CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRecord, DidaNoteSyncRunState, DidaTask, DUPLICATE_LOCAL_FILE_MARKER, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, TaskScheduleInput } from '../types';
 import { formatFullDate, formatMonthDay, formatMonthName, formatMonthShort, formatWeekdayNarrow, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, weekdayDate } from '../i18n';
 import { clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from '../timeGrid';
-import { appendValidatedSvg, compareProjectGroups, createTaskDetailCheckbox, debounce, getTimerRemainingSeconds, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
+import { appendValidatedSvg, compareProjectGroups, createTaskDetailCheckbox, debounce, getTimerRemainingSeconds, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, setIconElement, setTextWithIcon, translateRepeatFlag, updateTaskCheckItemCount } from '../utils';
 
 export const TASK_VIEW_TYPE = "dida-task-view";
 
@@ -148,25 +148,14 @@ export class TaskView extends ItemView {
         this.renderTaskList({ preserveSearch: true });
     }
 
-    private renderChildCountControl(element: HTMLElement, completedCount: number, totalCount: number, collapsed: boolean, interactive: boolean) {
-        element.empty();
-        element.classList.toggle("is-collapsed", collapsed);
-        element.classList.toggle("is-interactive", interactive);
-        element.classList.toggle("dida-child-task-count-static", !interactive);
-        element.setAttribute("data-collapsed", collapsed ? "true" : "false");
-
-        const branchIcon = element.createSpan({ cls: "dida-child-task-count-icon" });
-        setIconElement(branchIcon, "git-branch-plus");
-
-        element.createSpan({
-            cls: "dida-child-task-count-label",
-            text: `${completedCount}/${totalCount}`
-        });
-
-        if (interactive) {
-            const chevron = element.createSpan({ cls: "dida-child-task-count-chevron" });
-            setIconElement(chevron, collapsed ? "chevron-right" : "chevron-down");
-        }
+    private renderChildCountControl(button: HTMLButtonElement, completedCount: number, totalCount: number, collapsed: boolean) {
+        const progress = `${completedCount}/${totalCount}`;
+        setTextWithIcon(button, progress, "git-branch");
+        const chevron = button.createSpan({ cls: "dida-child-task-count-chevron" });
+        setIconElement(chevron, collapsed ? "chevron-right" : "chevron-down");
+        button.title = this.t(collapsed ? "taskView.expandSubtasks" : "taskView.collapseSubtasks");
+        button.setAttribute("aria-label", `${button.title} · ${progress}`);
+        button.setAttribute("aria-expanded", String(!collapsed));
     }
 
     private getTaskPathLabel(task: DidaTask): string {
@@ -1999,8 +1988,20 @@ export class TaskView extends ItemView {
             timeMetaDiv.classList.toggle("is-today", dateState === "today");
         }
 
-        this.updateTaskRowSubtaskCount(taskItem, task);
-        this.updateTaskRowChildCount(taskItem, task);
+        const checkCount = leftContent.createEl("button", { type: "button", cls: "dida-task-count-base dida-check-item-count" });
+        checkCount.title = this.t("timeline.checkItemsHint");
+        updateTaskCheckItemCount(checkCount, task.items);
+        checkCount.onclick = () => this.toggleTaskDetails(taskItem, task, "check-items-tab", false);
+        const childTasks = this.getTaskChildTasks(task);
+        if (childTasks.length > 0) {
+            const childCount = leftContent.createEl("button", { type: "button", cls: "dida-task-count-base dida-child-task-count" });
+            const collapsed = resolveDidaTaskCollapsedState(task, childTasks.length, this.plugin.settings.childTaskCollapsedStates);
+            this.renderChildCountControl(childCount, childTasks.filter(child => child.status === 2).length, childTasks.length, collapsed);
+            childCount.onclick = async (event) => {
+                event.stopPropagation();
+                await this.toggleTaskChildrenCollapsed(task);
+            };
+        }
 
         const dateSpan = rightButtons.createEl("span", { cls: "dida-task-due-date" });
         const rowDateValue = task.startDate || task.dueDate;
@@ -3150,10 +3151,8 @@ export class TaskView extends ItemView {
         if (childTasks.length === 0) return;
         const completedCount = childTasks.filter(child => child.status === 2).length;
         const collapsed = resolveDidaTaskCollapsedState(task, childTasks.length, this.plugin.settings.childTaskCollapsedStates);
-        const control = host.createSpan({ cls: "dida-child-task-count dida-task-count-base dida-task-count-child dida-time-block-child-count" });
-        this.renderChildCountControl(control, completedCount, childTasks.length, collapsed, true);
-        control.title = collapsed ? this.t("taskView.expandSubtasks") : this.t("taskView.collapseSubtasks");
-        control.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        const control = host.createEl("button", { type: "button", cls: "dida-task-count-base dida-child-task-count dida-time-block-child-count" });
+        this.renderChildCountControl(control, completedCount, childTasks.length, collapsed);
         control.onmousedown = (event) => event.stopPropagation();
         control.onclick = async (event) => {
             event.stopPropagation();
@@ -3311,15 +3310,12 @@ export class TaskView extends ItemView {
 
             if (children.length === 0) return;
             const toggle = heading.createEl("button", {
-                cls: "dida-child-task-count dida-task-count-base dida-task-count-child dida-calendar-day-subtask-toggle"
+                type: "button", cls: "dida-task-count-base dida-child-task-count dida-calendar-day-subtask-toggle"
             });
             const done = children.filter(child => child.task.status === 2).length;
             let childList: HTMLElement | undefined;
             const updateToggle = (collapsed: boolean) => {
-                this.renderChildCountControl(toggle, done, children.length, collapsed, true);
-                toggle.title = this.t(collapsed ? "taskView.expandSubtasks" : "taskView.collapseSubtasks");
-                toggle.setAttribute("aria-label", `${toggle.title} · ${done}/${children.length}`);
-                toggle.setAttribute("aria-expanded", String(!collapsed));
+                this.renderChildCountControl(toggle, done, children.length, collapsed);
             };
             updateToggle(true);
             toggle.onclick = () => {
@@ -4562,8 +4558,10 @@ export class TaskView extends ItemView {
             const addCheckItemBtn = checkSection.createEl("button", { cls: "dida-task-detail-add-check" });
             setIconElement(addCheckItemBtn, "plus");
             addCheckItemBtn.createSpan({ text: this.t("timeline.addCheckItem") });
+            const checkCount = taskItem.querySelector<HTMLButtonElement>(":scope > .dida-task-main-row .dida-check-item-count");
 
             const renderCheckItems = () => {
+                updateTaskCheckItemCount(checkCount, currentTask.items);
                 checkList.empty();
                 checkSection.toggleClass("is-empty", !(currentTask.items && currentTask.items.length > 0));
                 if (currentTask.items && currentTask.items.length > 0) {
@@ -4587,6 +4585,7 @@ export class TaskView extends ItemView {
                                 item.completedTime = null;
                                 input.classList.remove("dida-task-completed");
                             }
+                            updateTaskCheckItemCount(checkCount, currentTask.items);
                             this.updateSubtask(taskIndex, idx, item);
                         };
 
@@ -5267,44 +5266,6 @@ export class TaskView extends ItemView {
             try {
                 await this.plugin.updateTaskInDidaList(task);
             } catch (e) { }
-        }
-    }
-
-    updateTaskRowSubtaskCount(taskItem: HTMLElement, task: any) {
-        const existing = taskItem.querySelector(".dida-subtask-count") as HTMLSpanElement | null;
-        if (task.items && task.items.length > 0) {
-            const completedItems = task.items.filter((i: any) => i.status === 1).length;
-            const span = existing || document.createElement("span");
-            span.className = "dida-subtask-count";
-            setTextWithIcon(span, `${completedItems}/${task.items.length}`, "list-todo");
-            span.addClass("dida-task-count-base", "dida-task-count-sub");
-            span.title = this.t("timeline.checkItemsHint");
-            span.onclick = () => this.toggleTaskDetails(taskItem, task, "check-items-tab");
-            if (!existing) taskItem.querySelector(".dida-task-left-content")?.appendChild(span);
-        } else if (existing) {
-            existing.remove();
-        }
-    }
-
-    updateTaskRowChildCount(taskItem: HTMLElement, task: any) {
-        const existing = taskItem.querySelector(".dida-child-task-count") as HTMLSpanElement | null;
-        const childTasks = this.getTaskChildTasks(task);
-        if (childTasks.length > 0) {
-            const completedChilds = childTasks.filter(t => t.status === 2).length;
-            const span = existing || document.createElement("span");
-            span.className = "dida-child-task-count";
-            span.addClass("dida-task-count-base", "dida-task-count-child");
-            const collapsed = resolveDidaTaskCollapsedState(task, childTasks.length, this.plugin.settings.childTaskCollapsedStates);
-            this.renderChildCountControl(span, completedChilds, childTasks.length, collapsed, true);
-            span.title = collapsed ? this.t("taskView.expandSubtasks") : this.t("taskView.collapseSubtasks");
-            span.onclick = async (event) => {
-                event.stopPropagation();
-                await this.toggleTaskChildrenCollapsed(task);
-            };
-            span.setAttribute("aria-expanded", collapsed ? "false" : "true");
-            if (!existing) taskItem.querySelector(".dida-task-left-content")?.appendChild(span);
-        } else if (existing) {
-            existing.remove();
         }
     }
 

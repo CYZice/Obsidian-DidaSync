@@ -1,6 +1,6 @@
 import { IconName, setIcon } from "obsidian";
 import { formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, translate, weekdayDate } from "./i18n";
-import { INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME } from "./types";
+import { DidaTask, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME } from "./types";
 export { ensureTaskCompletedTime, formatCompletedTime, normalizeRemoteCompletedTime } from "./taskCompletion";
 
 export function debounce<T extends (...args: any[]) => any>(
@@ -132,9 +132,18 @@ export function createTaskDetailCheckbox(row: HTMLElement, checked: boolean, lab
 
     const uncheckedIcon = control.createSpan({ cls: "dida-task-detail-checkbox-icon", attr: { "aria-hidden": "true" } });
     const checkedIcon = control.createSpan({ cls: "dida-task-detail-checkbox-icon is-checked", attr: { "aria-hidden": "true" } });
-    setIcon(uncheckedIcon, "circle");
-    setIcon(checkedIcon, "circle-check");
+    setIcon(uncheckedIcon, "square");
+    setIcon(checkedIcon, "square-check");
     return checkbox;
+}
+
+export function updateTaskCheckItemCount(button: HTMLButtonElement | null, items: DidaTask["items"]) {
+    if (!button) return;
+    button.hidden = !items?.length;
+    if (!items?.length) return;
+    const progress = `${items.filter(item => item.status === 1).length}/${items.length}`;
+    setTextWithIcon(button, progress, "list-todo");
+    button.setAttribute("aria-label", `${button.title} · ${progress}`);
 }
 
 export function setTextWithIcon(

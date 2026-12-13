@@ -5,7 +5,7 @@ import { resolveTaskIndex } from '../taskIndex';
 import { TaskDetailMenu } from '../TaskDetailMenu';
 import { getDidaTaskPath, getDidaTaskTreeKeys } from '../taskTree';
 import { DidaTask, INBOX_PROJECT_NAME } from '../types';
-import { createTaskDetailCheckbox, debounce, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
+import { createTaskDetailCheckbox, debounce, setIconElement, setTextWithIcon, translateRepeatFlag, updateTaskCheckItemCount } from '../utils';
 import { AddTaskModal } from './AddTaskModal';
 import { DatePickerModal } from './DatePickerModal';
 import { ScopedPopup } from './TaskSchedulePicker';
@@ -39,17 +39,18 @@ export class TimelineViewModal {
         this.handleKeydown = this.handleKeydown.bind(this);
     }
 
-    private renderChildCountBadge(element: HTMLElement, completedCount: number, totalCount: number) {
-        element.empty();
-        element.addClass("dida-child-task-count-static");
+    private renderTaskCounts(item: HTMLElement, task: DidaTask) {
+        const checkCount = item.createEl("button", { type: "button", cls: "dida-task-count-base dida-check-item-count" });
+        checkCount.title = this.plugin.t("timeline.checkItemsHint");
+        updateTaskCheckItemCount(checkCount, task.items);
+        checkCount.onclick = () => this.toggleTimelineTaskDetails(item, task, "check-items-tab", false);
 
-        const branchIcon = element.createSpan({ cls: "dida-child-task-count-icon" });
-        setIconElement(branchIcon, "git-branch-plus");
-
-        element.createSpan({
-            cls: "dida-child-task-count-label",
-            text: `${completedCount}/${totalCount}`
-        });
+        if (!task.didaId) return;
+        const children = this.plugin.settings.tasks.filter(child => child.parentId === task.didaId);
+        if (children.length === 0) return;
+        const childCount = item.createSpan("dida-task-count-base dida-child-task-count");
+        setTextWithIcon(childCount, `${children.filter(child => child.status === 2).length}/${children.length}`, "git-branch");
+        childCount.title = this.plugin.t("timeline.subtaskCount");
     }
 
     private getTaskPathLabel(task: DidaTask): string {
@@ -473,23 +474,7 @@ export class TimelineViewModal {
                 }
             }, 200);
 
-            if (task.items && task.items.length > 0) {
-                const activeCount = task.items.filter((i: any) => i.status === 1).length;
-                const subSpan = item.createEl("span", { cls: "dida-subtask-count" });
-                setTextWithIcon(subSpan, `${activeCount}/${task.items.length}`, "list-todo");
-                subSpan.addClass("dida-task-count-base", "dida-task-count-sub");
-                subSpan.title = this.plugin.t("timeline.checkItemsHint");
-                subSpan.onclick = () => this.toggleTimelineTaskDetails(item, task, "check-items-tab");
-            }
-
-            const childTasks = this.plugin.settings.tasks.filter(t => t.parentId === task.didaId);
-            if (task.didaId && childTasks.length > 0) {
-                const completedChilds = childTasks.filter(t => t.status === 2).length;
-                const childSpan = item.createEl("span", { cls: "dida-child-task-count" });
-                childSpan.addClass("dida-task-count-base", "dida-task-count-child", "dida-child-task-count-static");
-                this.renderChildCountBadge(childSpan, completedChilds, childTasks.length);
-                childSpan.title = this.plugin.t("timeline.subtaskCount");
-            }
+            this.renderTaskCounts(item, task);
 
             const dateSpan = item.createEl("span", { cls: "dida-task-due-date" });
             if (task.dueDate) {
@@ -601,23 +586,7 @@ export class TimelineViewModal {
                 }
             };
 
-            if (task.items && task.items.length > 0) {
-                const activeCount = task.items.filter((i: any) => i.status === 1).length;
-                const subSpan = item.createEl("span", { cls: "dida-subtask-count" });
-                setTextWithIcon(subSpan, `${activeCount}/${task.items.length}`, "list-todo");
-                subSpan.addClass("dida-task-count-base", "dida-task-count-sub");
-                subSpan.title = this.plugin.t("timeline.checkItemsHint");
-                subSpan.onclick = () => this.toggleTimelineTaskDetails(item, task, "check-items-tab");
-            }
-
-            const childTasks = this.plugin.settings.tasks.filter(t => t.parentId === task.didaId);
-            if (task.didaId && childTasks.length > 0) {
-                const completedChilds = childTasks.filter(t => t.status === 2).length;
-                const childSpan = item.createEl("span", { cls: "dida-child-task-count" });
-                childSpan.addClass("dida-task-count-base", "dida-task-count-child", "dida-child-task-count-static");
-                this.renderChildCountBadge(childSpan, completedChilds, childTasks.length);
-                childSpan.title = this.plugin.t("timeline.subtaskCount");
-            }
+            this.renderTaskCounts(item, task);
 
             const dateSpan = item.createEl("span", { cls: "dida-task-due-date" });
             if (task.dueDate) {
@@ -732,8 +701,10 @@ export class TimelineViewModal {
             const addCheckItemBtn = checkSection.createEl("button", { cls: "dida-task-detail-add-check" });
             setIconElement(addCheckItemBtn, "plus");
             addCheckItemBtn.createSpan({ text: this.plugin.t("timeline.addCheckItem") });
+            const checkCount = item.querySelector<HTMLButtonElement>(":scope > .dida-check-item-count");
 
             const renderCheckItems = () => {
+                updateTaskCheckItemCount(checkCount, currentTask.items);
                 checkList.empty();
                 checkSection.toggleClass("is-empty", !(currentTask.items && currentTask.items.length > 0));
                 if (currentTask.items && currentTask.items.length > 0) {
@@ -756,6 +727,7 @@ export class TimelineViewModal {
                                 input.classList.remove("dida-task-completed");
                             }
                             currentTask.items[idx] = checkItem;
+                            updateTaskCheckItemCount(checkCount, currentTask.items);
                             this.plugin.saveSettings();
                             this.plugin.updateTaskInDidaList(currentTask);
                         };
