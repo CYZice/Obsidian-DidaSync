@@ -1,12 +1,14 @@
-import { App, Menu, Notice, Platform } from 'obsidian';
+import { App, Notice, Platform } from 'obsidian';
 import DidaSyncPlugin from '../main';
 import { formatYearMonth, resolveUiLocale } from '../i18n';
 import { resolveTaskIndex } from '../taskIndex';
+import { TaskDetailMenu } from '../TaskDetailMenu';
 import { getDidaTaskPath, getDidaTaskTreeKeys } from '../taskTree';
 import { DidaTask, INBOX_PROJECT_NAME } from '../types';
 import { createTaskDetailCheckbox, debounce, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
 import { AddTaskModal } from './AddTaskModal';
 import { DatePickerModal } from './DatePickerModal';
+import { ScopedPopup } from './TaskSchedulePicker';
 
 export class TimelineViewModal {
     app: App;
@@ -20,7 +22,7 @@ export class TimelineViewModal {
     overlayElement: HTMLElement | null;
     contentEl: HTMLElement | null;
     eventCleanupHandlers: (() => void)[];
-    private lastPopupClose: { anchor: HTMLElement | null; at: number } = { anchor: null, at: 0 };
+    private readonly taskDetailMenu = new TaskDetailMenu();
 
     constructor(app: App, plugin: DidaSyncPlugin) {
         this.app = app;
@@ -119,6 +121,8 @@ export class TimelineViewModal {
     }
 
     async close() {
+        this.taskDetailMenu.close();
+        ScopedPopup.activeWithin(this.windowElement)?.close();
         if (this.windowElement) {
             this.windowElement.remove();
             this.windowElement = null;
@@ -144,7 +148,11 @@ export class TimelineViewModal {
 
     createCustomWindow() {
         this.overlayElement = document.body.createDiv("dida-timeline-custom-window-overlay");
-        this.overlayElement.onclick = () => this.close();
+        this.overlayElement.onclick = () => {
+            const popup = ScopedPopup.activeWithin(this.windowElement);
+            if (popup) popup.close();
+            else this.close();
+        };
 
         this.windowElement = document.body.createDiv("dida-timeline-custom-window");
         const header = this.windowElement.createDiv("dida-timeline-custom-window-header");
@@ -164,11 +172,21 @@ export class TimelineViewModal {
         this.windowElement.onclick = (e) => e.stopPropagation();
     }
 
-    renderTimelineView() {
+    renderTimelineView(keepDetails = false) {
         if (!this.contentEl) return;
+        this.taskDetailMenu.close();
+        const expandedItem = keepDetails
+            ? this.contentEl.querySelector(".dida-task-details")?.closest<HTMLElement>(".dida-timeline-task-item")
+            : null;
+        const taskId = expandedItem?.dataset.taskId;
         this.contentEl.empty();
         this.renderDateSelector(this.contentEl);
         this.renderTimelineTasks(this.contentEl);
+        if (taskId) {
+            const task = this.plugin.settings.tasks.find(task => task.id === taskId);
+            const item = this.contentEl.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(taskId)}"]`);
+            if (item && task) this.toggleTimelineTaskDetails(item, task, "task-tab", false);
+        }
     }
 
     renderDateSelector(container: HTMLElement) {
@@ -504,7 +522,7 @@ export class TimelineViewModal {
                     const d = task.startDate || task.dueDate || this.selectedDate;
                     new DatePickerModal(this.app, new Date(d), async (date, isAllDay, endDate, repeatFlag) => {
                         await this.updateTimelineTaskSchedule(idx, date, isAllDay, endDate, repeatFlag);
-                    }, e.currentTarget as HTMLElement, this.plugin, idx).open();
+                    }, e.currentTarget as HTMLElement, this.plugin, idx, { parentBackdrop: this.overlayElement }).open();
                 }
             };
 
@@ -629,7 +647,7 @@ export class TimelineViewModal {
                     const date = task.startDate || task.dueDate || this.selectedDate;
                     new DatePickerModal(this.app, date as any, async (d, allDay, endDate, repeatFlag) => {
                         await this.updateTimelineTaskSchedule(idx, d, allDay, endDate, repeatFlag);
-                    }, e.currentTarget as HTMLElement, this.plugin, idx).open();
+                    }, e.currentTarget as HTMLElement, this.plugin, idx, { parentBackdrop: this.overlayElement }).open();
                 }
             };
 
@@ -668,12 +686,15 @@ export class TimelineViewModal {
             defaultProjectId: "inbox",
             defaultDate: this.selectedDate,
             triggerElement,
-            scopeElement: this.windowElement
+            scopeElement: this.windowElement,
+            parentBackdrop: this.overlayElement
         }).open();
     }
 
-    toggleTimelineTaskDetails(item: HTMLElement, task: DidaTask, tab: string = "task-tab") {
-        document.querySelectorAll(".dida-task-details").forEach(el => {
+    toggleTimelineTaskDetails(item: HTMLElement, task: DidaTask, tab: string = "task-tab", focusTitle = true) {
+        this.taskDetailMenu.close();
+        ScopedPopup.activeWithin(this.windowElement)?.close();
+        this.contentEl?.querySelectorAll(".dida-task-details").forEach(el => {
             if (!item.contains(el)) el.remove();
         });
 
@@ -850,7 +871,7 @@ export class TimelineViewModal {
                     if (liveIndex !== -1) {
                         await this.updateTimelineTaskSchedule(liveIndex, date, isAllDay, endDate, repeatFlag);
                     }
-                }, dateChip, this.plugin, idx, { popupClass: "dida-sidebar-date-popup" }).open();
+                }, dateChip, this.plugin, idx, { popupClass: "dida-sidebar-date-popup", parentBackdrop: this.overlayElement }).open();
             };
 
             let savedTitle = currentTask.title;
@@ -893,7 +914,7 @@ export class TimelineViewModal {
             if (tab === "check-items-tab" && currentTask.items && currentTask.items.length > 0) {
                 window.setTimeout(() => checkSection.scrollIntoView({ block: "nearest" }), 60);
             }
-            if (!Platform.isMobile) {
+            if (focusTitle && !Platform.isMobile) {
                 window.setTimeout(() => {
                     titleInput.focus();
                     titleInput.select();
@@ -924,22 +945,6 @@ export class TimelineViewModal {
         button.setAttribute("aria-label", this.priorityLabel(priority));
     }
 
-    private showToggleMenu(anchor: HTMLElement, build: (menu: Menu) => void) {
-        const now = Date.now();
-        const lastClosed = this.lastPopupClose;
-        this.lastPopupClose = { anchor: null, at: 0 };
-        if (lastClosed.anchor === anchor && now - lastClosed.at < 400) {
-            return;
-        }
-        const menu = new Menu();
-        build(menu);
-        menu.onHide(() => {
-            this.lastPopupClose = { anchor, at: Date.now() };
-        });
-        const rect = anchor.getBoundingClientRect();
-        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 }, anchor.ownerDocument);
-    }
-
     private buildPriorityMenuTitle(label: string, kind: string): DocumentFragment {
         const fragment = document.createDocumentFragment();
         const iconEl = document.createElement("span");
@@ -959,7 +964,7 @@ export class TimelineViewModal {
 
     private openPriorityMenu(task: DidaTask, anchor: HTMLElement) {
         const current = task.priority || 0;
-        this.showToggleMenu(anchor, menu => {
+        this.taskDetailMenu.toggle(anchor, menu => {
             ([
                 { value: 5, label: this.plugin.t("taskView.priorityMenuHigh") },
                 { value: 3, label: this.plugin.t("taskView.priorityMenuMedium") },
@@ -984,7 +989,7 @@ export class TimelineViewModal {
         target.priority = priority;
         target.updatedAt = new Date().toISOString();
         await this.plugin.saveSettings();
-        this.renderTimelineView();
+        this.renderTimelineView(true);
         this.plugin.refreshTaskView();
         if (this.plugin.settings.accessToken && target.didaId) {
             setTimeout(async () => {
@@ -1002,7 +1007,7 @@ export class TimelineViewModal {
                 .filter(project => !project.isArchived && !!project.id)
                 .map(project => ({ id: project.id, name: this.plugin.getProjectDisplayName(project.name) }))
         ];
-        this.showToggleMenu(anchor, menu => {
+        this.taskDetailMenu.toggle(anchor, menu => {
             entries.forEach(entry => {
                 if (seen.has(entry.id)) return;
                 seen.add(entry.id);
@@ -1014,7 +1019,7 @@ export class TimelineViewModal {
                         if (isCurrent) return;
                         try {
                             await this.plugin.moveTaskToProject(task, entry.id);
-                            this.renderTimelineView();
+                            this.renderTimelineView(true);
                             this.plugin.refreshTaskView();
                         } catch (error: any) {
                             new Notice(error?.message || this.plugin.t("taskView.subtaskSetFailed"));
@@ -1029,7 +1034,7 @@ export class TimelineViewModal {
         const taskView = this.plugin.getTaskViewSafely();
         if (taskView) {
             await taskView.updateTaskSchedule(index, date, isAllDay, endDate, repeatFlag);
-            this.renderTimelineView();
+            this.renderTimelineView(true);
             return;
         }
         const task = this.plugin.settings.tasks[index];
@@ -1055,7 +1060,7 @@ export class TimelineViewModal {
         }
         task.updatedAt = new Date().toISOString();
         await this.plugin.saveSettings();
-        this.renderTimelineView();
+        this.renderTimelineView(true);
         this.plugin.refreshTaskView();
         if (this.plugin.settings.accessToken && task.didaId) {
             setTimeout(async () => {

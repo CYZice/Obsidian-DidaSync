@@ -28,6 +28,13 @@ export interface TaskScheduleActions {
 
 export class ScopedPopup {
     static activePopup: ScopedPopup | null = null;
+
+    static activeWithin(owner: HTMLElement | null): ScopedPopup | null {
+        if (!owner) return null;
+        const popup = this.activePopup;
+        return popup && (owner.contains(popup.triggerElement) || owner === popup.scopeElement) ? popup : null;
+    }
+
     triggerElement: HTMLElement | null;
     scopeElement: HTMLElement | null;
     overlay: HTMLElement | null = null;
@@ -40,7 +47,7 @@ export class ScopedPopup {
     extraClass: string;
     withOverlay: boolean;
 
-    constructor(triggerElement: HTMLElement | null, scopeElement: HTMLElement | null = null, extraClass: string = "", withOverlay: boolean = true) {
+    constructor(triggerElement: HTMLElement | null, scopeElement: HTMLElement | null = null, extraClass: string = "", withOverlay: boolean = true, private parentBackdrop: HTMLElement | null = null) {
         this.triggerElement = triggerElement;
         this.scopeElement = scopeElement;
         this.extraClass = extraClass;
@@ -67,6 +74,7 @@ export class ScopedPopup {
             this.outsidePointerHandler = event => {
                 const target = event.target as Node | null;
                 if (!target || !this.container || this.container.contains(target)) return;
+                if (this.parentBackdrop?.contains(target)) return;
                 const targetElement = target instanceof Element ? target : target.parentElement;
                 if (targetElement?.closest(".dida-compact-repeat-overlay")) return;
                 this.close();

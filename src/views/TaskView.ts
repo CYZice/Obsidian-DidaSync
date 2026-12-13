@@ -2,7 +2,9 @@ import { ItemView, Notice, WorkspaceLeaf } from 'obsidian';
 import DidaSyncPlugin from '../main';
 import { Menu, Platform } from 'obsidian';
 import { DatePickerModal } from '../modals/DatePickerModal';
+import { ScopedPopup } from '../modals/TaskSchedulePicker';
 import { AddTaskModal } from '../modals/AddTaskModal';
+import { TaskDetailMenu } from '../TaskDetailMenu';
 import { getCalendarCompletedFetchDecision, hasCalendarCompletedCacheForRange } from '../calendarCompletedFetch';
 import { buildCalendarMonthGrid, CalendarMode, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarWeekRange, getCalendarYearRange, groupTasksByCalendarDate } from '../calendarMonth';
 import { resolveTaskIndex } from '../taskIndex';
@@ -33,7 +35,7 @@ export class TaskView extends ItemView {
     calendarCompletedMonthKey: string;
     calendarCompletedError: string;
     lastOpenTaskItem: HTMLElement | null = null;
-    private lastPopupClose: { anchor: HTMLElement | null; at: number } = { anchor: null, at: 0 };
+    private readonly taskDetailMenu = new TaskDetailMenu();
     isPomodoroVisible: boolean;
     pomodoroInterval: number | null;
     pomodoroTargetEndAt: number | null;
@@ -1231,6 +1233,8 @@ export class TaskView extends ItemView {
     }
 
     async onClose() {
+        this.taskDetailMenu.close();
+        ScopedPopup.activeWithin(this.containerEl)?.close();
         this.clearPomodoroInterval();
         this.stopPomodoroBackgroundSound();
         this.removeTaskComposerOutsidePointerHandler();
@@ -1418,6 +1422,7 @@ export class TaskView extends ItemView {
             const handler = (event: PointerEvent) => {
                 const target = event.target as HTMLElement | null;
                 if (!target || scope.contains(target) || target.closest(".dida-schedule-popup-layer, .dida-compact-repeat-overlay, .menu")) return;
+                if (ScopedPopup.activeWithin(scope)) return;
                 this.closeTaskComposer(true);
             };
             this.taskComposerOutsidePointerHandler = handler;
@@ -1492,22 +1497,23 @@ export class TaskView extends ItemView {
         return this.plugin.hasCompletedTasksCache(query);
     }
 
-    toggleCompletedTaskDetails(taskItem: HTMLElement, task: DidaTask) {
-        document.querySelectorAll(".dida-task-details").forEach((el) => {
-            if (!taskItem.contains(el)) el.remove();
-        });
-
-        const existing = taskItem.querySelector(".dida-task-details");
-        if (existing) {
-            existing.remove();
-            if (this.lastOpenTaskItem === taskItem) this.lastOpenTaskItem = null;
-            return;
+    private beginTaskDetails(taskItem: HTMLElement): boolean {
+        const wasOpen = !!taskItem.querySelector(":scope > .dida-task-details");
+        const previous = wasOpen ? taskItem : this.lastOpenTaskItem;
+        if (previous) {
+            this.taskDetailMenu.close();
+            ScopedPopup.activeWithin(previous)?.close();
+            previous.querySelector(":scope > .dida-task-details")?.remove();
+            if (previous.hasAttribute("draggable")) previous.setAttribute("draggable", "true");
         }
-
-        if (this.lastOpenTaskItem && this.lastOpenTaskItem !== taskItem && this.lastOpenTaskItem.hasAttribute("draggable")) {
-            this.lastOpenTaskItem.setAttribute("draggable", "true");
-        }
+        this.lastOpenTaskItem = null;
+        if (wasOpen) return false;
         this.lastOpenTaskItem = taskItem;
+        return true;
+    }
+
+    toggleCompletedTaskDetails(taskItem: HTMLElement, task: DidaTask) {
+        if (!this.beginTaskDetails(taskItem)) return;
 
         const details = taskItem.createDiv("dida-task-details dida-completed-task-details");
         const fields = [
@@ -2067,7 +2073,12 @@ export class TaskView extends ItemView {
     }
 
     async renderTaskList(options: { preserveSearch?: boolean } = {}) {
+        this.taskDetailMenu.close();
         const container = this.containerEl.children[1];
+        const expandedTaskId = this.lastOpenTaskItem?.querySelector(":scope > .dida-task-details")
+            ? this.lastOpenTaskItem.dataset.taskId
+            : undefined;
+        this.lastOpenTaskItem = null;
         let taskListContainer: HTMLElement;
 
         if (this.viewMode === "note" && !this.plugin.settings.enableDidaNoteSync) {
@@ -2483,6 +2494,11 @@ export class TaskView extends ItemView {
                         this.renderTaskTreeItem(tasksContainer, task, taskTreeIndex.childrenByParentId, renderableTaskKeys, matchedTaskKeys, forceExpandedTaskKeys);
                     });
                 }
+            }
+            if (expandedTaskId) {
+                const task = tasks.find(task => task.id === expandedTaskId);
+                const item = taskListContainer.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(expandedTaskId)}"]`);
+                if (item && task) this.toggleTaskDetails(item, task, "task-tab", false);
             }
         }
     }
@@ -4388,27 +4404,10 @@ export class TaskView extends ItemView {
         }).open();
     }
 
-    toggleTaskDetails(taskItem: HTMLElement, task: any, tab: string = "task-tab") {
-        // Remove existing details
-        document.querySelectorAll(".dida-task-details").forEach(el => {
-            if (!taskItem.contains(el)) el.remove();
-        });
-
-        const existing = taskItem.querySelector(".dida-task-details");
-        if (existing) {
-            existing.remove();
-            taskItem.setAttribute("draggable", "true");
-            if (this.lastOpenTaskItem === taskItem) this.lastOpenTaskItem = null;
-            return;
-        }
-
+    toggleTaskDetails(taskItem: HTMLElement, task: any, tab: string = "task-tab", focusTitle = true) {
+        if (!this.beginTaskDetails(taskItem)) return;
         const details = taskItem.createDiv("dida-task-details");
-        // 禁用当前任务项拖拽，并恢复上一个任务项的拖拽
-        if (this.lastOpenTaskItem && this.lastOpenTaskItem !== taskItem && this.lastOpenTaskItem.hasAttribute("draggable")) {
-            this.lastOpenTaskItem.setAttribute("draggable", "true");
-        }
-        taskItem.setAttribute("draggable", "false");
-        this.lastOpenTaskItem = taskItem;
+        if (taskItem.hasAttribute("draggable")) taskItem.setAttribute("draggable", "false");
 
         const taskIndex = this.resolveTaskOriginalIndex(task);
         const currentTask = taskIndex !== -1 ? this.plugin.settings.tasks[taskIndex] : null;
@@ -4638,7 +4637,7 @@ export class TaskView extends ItemView {
                 window.setTimeout(() => checkSection.scrollIntoView({ block: "nearest" }), 60);
             }
             // 移动端展开详情时不自动弹出虚拟键盘。
-            if (!Platform.isMobile) {
+            if (focusTitle && !Platform.isMobile) {
                 setTimeout(() => {
                     titleInput.focus();
                     titleInput.select();
@@ -4800,27 +4799,6 @@ export class TaskView extends ItemView {
         return this.t("taskView.priorityNone");
     }
 
-    /**
-     * 弹出菜单的开关：点击同一个锚点第二次时只关闭，不再重开。
-     * Obsidian 的菜单在点击外部时会先自行关闭并触发 onHide，
-     * 因此用一个很短的时间窗把“关掉它的那一次点击”识别出来。
-     */
-    private showToggleMenu(anchor: HTMLElement, build: (menu: Menu) => void) {
-        const now = Date.now();
-        const lastClosed = this.lastPopupClose;
-        this.lastPopupClose = { anchor: null, at: 0 };
-        if (lastClosed.anchor === anchor && now - lastClosed.at < 400) {
-            return;
-        }
-        const menu = new Menu();
-        build(menu);
-        menu.onHide(() => {
-            this.lastPopupClose = { anchor, at: Date.now() };
-        });
-        const rect = anchor.getBoundingClientRect();
-        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 }, anchor.ownerDocument);
-    }
-
     private buildPriorityMenuTitle(label: string, kind: string): DocumentFragment {
         const fragment = document.createDocumentFragment();
         const iconEl = document.createElement("span");
@@ -4855,7 +4833,7 @@ export class TaskView extends ItemView {
 
     private openPriorityMenu(task: DidaTask, anchor: HTMLElement) {
         const current = task.priority || 0;
-        this.showToggleMenu(anchor, menu => {
+        this.taskDetailMenu.toggle(anchor, menu => {
             ([
                 { value: 5, label: this.t("taskView.priorityMenuHigh") },
                 { value: 3, label: this.t("taskView.priorityMenuMedium") },
@@ -4888,7 +4866,7 @@ export class TaskView extends ItemView {
                 .filter(project => !project.isArchived && !!project.id)
                 .map(project => ({ id: project.id, name: this.plugin.getProjectDisplayName(project.name) }))
         ];
-        this.showToggleMenu(anchor, menu => {
+        this.taskDetailMenu.toggle(anchor, menu => {
             entries.forEach(entry => {
                 const key = entry.id === "inbox" ? "inbox" : entry.id;
                 if (seen.has(key)) return;

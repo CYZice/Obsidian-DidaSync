@@ -16,6 +16,7 @@ interface AddTaskModalOptions {
     defaultDate?: Date;
     triggerElement?: HTMLElement | null;
     scopeElement?: HTMLElement | null;
+    parentBackdrop?: HTMLElement | null;
 }
 
 export class AddTaskModal {
@@ -32,7 +33,7 @@ export class AddTaskModal {
         this.app = app;
         this.onSubmit = onSubmit;
         this.options = options;
-        this.popup = new ScopedPopup(options.triggerElement || null, options.scopeElement || null, "dida-task-create-popup");
+        this.popup = new ScopedPopup(options.triggerElement || null, options.scopeElement || null, "dida-task-create-popup", true, options.parentBackdrop);
     }
 
     open(): void {
