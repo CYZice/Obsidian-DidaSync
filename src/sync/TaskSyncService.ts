@@ -17,6 +17,12 @@ import { TASK_VIEW_TYPE, TaskView } from "../views/TaskView";
 const REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC = 20;
 const SYNC_RUN_TIMEOUT_MS = 90000;
 
+interface RemoteCompletionChange {
+    task: DidaTask;
+    completed: boolean;
+    completedTime: string | null;
+}
+
 export class TaskSyncService {
     plugin: DidaSyncPlugin;
     isSyncing: boolean = false;
@@ -633,7 +639,7 @@ export class TaskSyncService {
             const successfulProjects = new Set<string>();
             const expectedProjects = new Set<string>();
             let updatedCount = 0;
-            const completionChanges: Array<{ task: DidaTask; completed: boolean; completedTime: string | null }> = [];
+            const completionChanges: RemoteCompletionChange[] = [];
             const projectMap = new Map<string, any>();
             try {
                 const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl("/project"));
@@ -889,13 +895,6 @@ export class TaskSyncService {
                 }
             }
 
-            // Every task in the snapshot, including any children, has been updated and saved.
-            for (const { task, completed, completedTime } of completionChanges) {
-                if (this.plugin.isNoteSyncTaskLike(task) || (task.status === 2) !== completed) continue;
-                if (completed) this.plugin.notifyRemoteTaskCompleted(task, completedTime);
-                else this.plugin.emitTaskUncompletedEvent(task);
-            }
-
             const clearedNotePendingCount = this.clearPendingOperationsForNoteItems();
             if (clearedNotePendingCount > 0) await this.plugin.saveSettings();
             await this.flushPendingProjections();
@@ -910,12 +909,21 @@ export class TaskSyncService {
             let missingTaskVerificationSucceeded = fullSnapshot;
             if (fullSnapshot) {
                 try {
-                    extraCount = await this.markExtraTasksAsCompleted(tasks);
+                    const reconciled = await this.markExtraTasksAsCompleted(tasks);
+                    extraCount = reconciled.count;
+                    completionChanges.push(...reconciled.completionChanges);
                 } catch (_error) {
                     missingTaskVerificationSucceeded = false;
                     result.failedScopes.push("completed-tasks");
                 }
             }
+            // A parent's event must include children recovered from completed-task history.
+            for (const { task, completed, completedTime } of completionChanges) {
+                if (this.plugin.isNoteSyncTaskLike(task) || (task.status === 2) !== completed) continue;
+                if (completed) this.plugin.notifyRemoteTaskCompleted(task, completedTime);
+                else this.plugin.emitTaskUncompletedEvent(task);
+            }
+
             const nativeCount = missingTaskVerificationSucceeded ? await this.markCompletedNativeTasksWithLinks(tasks) : 0;
             result.cleanupPerformed = missingTaskVerificationSucceeded;
             if (updatedCount > 0 || clearedNotePendingCount > 0 || deletedCount > 0 || extraCount > 0 || nativeCount > 0) {
@@ -970,7 +978,7 @@ export class TaskSyncService {
     }
 
     async markExtraTasksAsCompleted(tasks: any[]) {
-        const completedTasks: Array<{ task: DidaTask; completedTime: string | null }> = [];
+        const completionChanges: RemoteCompletionChange[] = [];
         const count = await reconcileMissingRemoteTasks({
             localTasks: this.plugin.settings.tasks,
             activeRemoteTasks: tasks,
@@ -985,15 +993,12 @@ export class TaskSyncService {
             verifyTask: task => this._verifySingleDidaTaskStatus(task.projectId, task.didaId as string) as Promise<RemoteTaskVerification>,
             verifyBudget: { value: REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC },
             onRemoteCompleted: (task, completedTime) => {
-                completedTasks.push({ task, completedTime });
+                completionChanges.push({ task, completed: true, completedTime });
             },
             translate: (key, params) => this.plugin.t(key, params)
         });
         if (count > 0) await this.plugin.saveSettings();
-        for (const { task, completedTime } of completedTasks) {
-            if (task.status === 2) this.plugin.notifyRemoteTaskCompleted(task, completedTime);
-        }
-        return count;
+        return { count, completionChanges };
     }
 
     async markCompletedNativeTasksWithLinks(tasks: any[]) {
