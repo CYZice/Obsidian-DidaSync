@@ -869,10 +869,13 @@ export class TimelineViewModal {
             }
             dateChip.onclick = (e) => {
                 e.stopPropagation();
-                const idx = this.plugin.settings.tasks.findIndex(t => t.didaId === currentTask.didaId || t.id === currentTask.id);
+                const idx = resolveTaskIndex(this.plugin.settings.tasks, currentTask);
                 if (idx === -1) return;
                 new DatePickerModal(this.app, currentTask.startDate || currentTask.dueDate || null, async (date, isAllDay, endDate, repeatFlag) => {
-                    await this.updateTimelineTaskSchedule(idx, date, isAllDay, endDate, repeatFlag);
+                    const liveIndex = resolveTaskIndex(this.plugin.settings.tasks, currentTask);
+                    if (liveIndex !== -1) {
+                        await this.updateTimelineTaskSchedule(liveIndex, date, isAllDay, endDate, repeatFlag);
+                    }
                 }, dateChip, this.plugin, idx, { popupClass: "dida-sidebar-date-popup" }).open();
             };
 
@@ -888,7 +891,7 @@ export class TimelineViewModal {
                 if (nextTitle === savedTitle && nextContent === savedContent) return;
                 savedTitle = nextTitle;
                 savedContent = nextContent;
-                const idx = this.plugin.settings.tasks.findIndex(t => t.didaId === currentTask.didaId || t.id === currentTask.id);
+                const idx = resolveTaskIndex(this.plugin.settings.tasks, currentTask);
                 if (idx === -1) return;
                 await this.plugin.saveTaskDetails(idx, nextTitle, nextContent, contentField);
                 const titleEl = item.querySelector(".dida-timeline-task-title, .dida-timeline-task-completed");
@@ -1001,7 +1004,7 @@ export class TimelineViewModal {
     }
 
     private async setTimelineTaskPriority(task: DidaTask, priority: number) {
-        const index = this.plugin.settings.tasks.findIndex(t => t.didaId === task.didaId || t.id === task.id);
+        const index = resolveTaskIndex(this.plugin.settings.tasks, task);
         if (index === -1) return;
         const target = this.plugin.settings.tasks[index];
         target.priority = priority;
