@@ -744,7 +744,8 @@ export class TimelineViewModal {
                 if (currentTask.items && currentTask.items.length > 0) {
                     currentTask.items.forEach((checkItem: any, idx: number) => {
                         const itemDiv = checkList.createDiv("dida-check-item dida-task-detail-check-item");
-                        const cb = itemDiv.createEl("input", { type: "checkbox", checked: checkItem.status === 1 });
+                        const cb = itemDiv.createEl("input", { type: "checkbox" });
+                        cb.checked = checkItem.status === 1;
                         const input = itemDiv.createEl("input", {
                             type: "text",
                             value: checkItem.title,

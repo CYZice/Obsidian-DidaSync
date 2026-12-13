@@ -1933,14 +1933,13 @@
 }
 
 .dida-task-detail-check-delete {
-    opacity: 0;
-    pointer-events: none;
+    opacity: 0.7;
     transition: opacity 0.15s ease;
 }
 
-.dida-task-detail-check-item:hover .dida-task-detail-check-delete {
+.dida-task-detail-check-delete:hover,
+.dida-task-detail-check-delete:focus-visible {
     opacity: 1;
-    pointer-events: auto;
 }
 
 .dida-task-detail-add-check {
@@ -2033,7 +2032,7 @@
 
 /* 优先级：复选框描边与详情底部的优先级按钮都跟随优先级颜色；描边加粗以保证颜色可辨 */
 .dida-task-item input[type="checkbox"],
-.dida-timeline-task-item input[type="checkbox"] {
+.dida-timeline-element-container > input[type="checkbox"] {
     border-width: 2px !important;
     border-style: solid;
 }
@@ -4570,7 +4569,7 @@ label+.dida-project-select {
     border-left-color: var(--background-modifier-hover);
 }
 
-.dida-timeline-task-item input[type="checkbox"] {
+.dida-timeline-element-container > input[type="checkbox"] {
     margin: 0;
     flex-shrink: 0;
     width: var(--checkbox-size);
@@ -4588,7 +4587,7 @@ label+.dida-project-select {
     margin-right: 0;
 }
 
-.dida-timeline-task-item input[type="checkbox"]:checked {
+.dida-timeline-element-container > input[type="checkbox"]:checked {
     background: var(--interactive-accent);
     border-color: var(--interactive-accent);
 }
