@@ -1,6 +1,6 @@
 import { Extension, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
-import { setIcon } from "obsidian";
+import { setIcon, setTooltip } from "obsidian";
 import { parseTaskLine } from "../taskLineFormat";
 import { Translator } from "../i18n";
 
@@ -22,7 +22,9 @@ class NativeTaskActionWidget extends WidgetType {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "dida-native-task-action-widget";
-        button.setAttribute("aria-label", this.t(this.linked ? "nativeTask.openActions" : "nativeTask.addToDida"));
+        const label = this.t(this.linked ? "nativeTask.openActions" : "nativeTask.addToDida");
+        button.setAttribute("aria-label", label);
+        setTooltip(button, label, { classes: ["dida-native-task-tooltip"] });
         setIcon(button, this.linked ? "circle-check" : "circle-plus");
         button.onclick = event => {
             event.preventDefault();
