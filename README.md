@@ -48,10 +48,10 @@ A task sync plugin for Obsidian that brings your Dida365 or TickTick tasks into 
 
 ## Product Overview
 
-| Time Block View | List View |
+| Task Sidebar | Time Block View |
 |:--:|:--:|
-|![Time Block View](./assets/time-block-view.png) | ![Timeline View](./assets/timeline-view.png) |
-| Schedule and drag tasks by day. | Review progress and deadlines quickly. |
+| ![Task sidebar with projects and expanded subtasks](./assets/readme/en/task-sidebar.png) | ![Daily time blocks for the same tasks](./assets/readme/en/time-block.png) |
+| Organize projects and subtasks. | Schedule tasks on the daily timeline. |
 
 ## Core Capabilities
 
@@ -100,12 +100,7 @@ Organize complex task structures more naturally inside Obsidian and sync the res
 4. Choose a day, week, month, year, or custom date range.
 5. DidaSync writes the matching tasks into the range note, or creates a fresh note when "Always create a new note" is enabled.
 
-| Month Calendar | Year Calendar |
-|:--:|:--:|
-| ![Month Calendar](./assets/monthcalender.png) | ![Year Calendar](./assets/yearcalendar.png) |
-| Review tasks in a monthly calendar layout. | See long-range completion patterns across the full year. |
-
-The calendar views make it easier to browse workload by month or year while keeping note-based sync configuration inside DidaSync.
+![Settings for writing tasks to notes](./assets/readme/en/note-settings.png)
 
 You can also define a block-based sync view inside any working note. The default block header can be `> [!didasync]`, or the custom header configured in sync settings:
 
@@ -115,6 +110,14 @@ You can also define a block-based sync view inside any working note. The default
 ```
 
 When you open the `Sync tasks to note` modal, it automatically switches to "sync current file block" mode if the current file already contains a didasync block. In that mode, you can insert a new sync block or update an existing one with the date picker and project selector instead of editing JSON manually. The file block remains the source of truth during execution. The current version supports `range` and `projects`; `range` accepts `YYYY-MM-DD` or `YYYY-MM-DD~YYYY-MM-DD`, and `projects` accepts either a project name or `id:<projectId>`. Tag and title matching are not supported yet.
+
+### Browse The Monthly And Yearly Calendars
+
+Week, Month, and Year show top-level tasks. Select a task in Week or Month, then use its subtask count to expand its children. In Month, select **+N** to see the day's full list of top-level tasks when they don't fit in the cell. In Year, turn on **Show completed** to include finished tasks, then hover over a highlighted date to see the counts.
+
+![December calendar with scheduled and completed tasks](./assets/readme/en/month.png)
+
+![Year calendar highlighting days with tasks](./assets/readme/en/year.png)
 
 ### Drag Tasks Into Markdown Documents
 
@@ -181,7 +184,7 @@ If you use DidaSync mainly as a personal plugin, you can ignore MCP at first and
 3. Search for `DidaSync`.
 4. Click `Install`, then enable the plugin.
 
-![Community Plugin Market](./assets/market.png)
+![DidaSync listing in Obsidian Community plugins](./assets/readme/en/market.png)
 
 ### Manual Installation
 

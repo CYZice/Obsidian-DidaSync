@@ -4246,9 +4246,10 @@ label+.dida-project-select {
 }
 
 .dida-calendar-month-grid {
+    --dida-calendar-task-row-height: 20px;
     flex: 1 1 auto;
     min-height: 0;
-    grid-template-rows: repeat(var(--dida-calendar-row-count, 6), minmax(96px, 1fr));
+    grid-template-rows: repeat(var(--dida-calendar-row-count, 6), minmax(104px, 1fr));
     border-top: 1px solid var(--background-modifier-border);
     border-left: 1px solid var(--background-modifier-border);
 }
@@ -4361,7 +4362,12 @@ label+.dida-project-select {
     display: none;
 }
 
+.dida-calendar-month-grid .dida-calendar-cell-tasks {
+    overflow: hidden;
+}
+
 .dida-calendar-task-chip {
+    flex: 0 0 auto;
     min-width: 0;
     padding: 2px 5px;
     border-radius: 5px;
@@ -4374,12 +4380,16 @@ label+.dida-project-select {
     cursor: pointer;
 }
 
-.dida-calendar-task-chip.is-subtask {
-    opacity: 0.92;
-    padding-left: 8px;
+button.dida-calendar-task-chip {
+    display: block;
+    box-sizing: border-box;
+    height: var(--dida-calendar-task-row-height, 20px);
+    box-shadow: none;
+    font-weight: inherit;
+    text-align: start;
 }
 
-.dida-calendar-task-chip.is-completed {
+button.dida-calendar-task-chip.is-completed {
     background: var(--background-modifier-hover);
     color: var(--text-muted);
     opacity: 0.78;
@@ -4390,10 +4400,81 @@ label+.dida-project-select {
     color: rgb(38 38 38);
 }
 
-.dida-calendar-task-more {
+button.dida-calendar-task-more {
+    flex: 0 0 auto;
+    align-self: flex-start;
+    box-sizing: border-box;
+    height: var(--dida-calendar-task-row-height);
+    padding: 0 5px;
+    background: transparent;
+    box-shadow: none;
+    font-weight: 600;
     font-size: 11px;
     color: var(--text-muted);
-    line-height: 1.2;
+    cursor: pointer;
+}
+
+button.dida-calendar-task-more:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+}
+
+.dida-calendar-day-task-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.dida-calendar-day-task-heading {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+button.dida-calendar-day-task-button {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: auto;
+    min-height: 36px;
+    padding: 7px 8px;
+    background: transparent;
+    box-shadow: none;
+    text-align: start;
+    cursor: pointer;
+}
+
+button.dida-calendar-day-task-button:hover,
+button.dida-calendar-day-task-button[aria-expanded="true"] {
+    background: var(--background-modifier-hover);
+}
+
+.dida-calendar-day-task-button > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.dida-calendar-day-task-icon {
+    display: flex;
+    flex: none;
+    align-self: center;
+    color: var(--text-muted);
+}
+
+button.dida-calendar-day-subtask-toggle {
+    flex: none;
+    padding: 0 6px;
+    background: transparent;
+    box-shadow: none;
+}
+
+.dida-calendar-day-subtasks {
+    margin-inline-start: 16px;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--background-modifier-border);
 }
 
 .dida-calendar-year-view {
@@ -4556,12 +4637,12 @@ label+.dida-project-select {
     }
 
     .dida-calendar-month-cell {
-        min-height: 72px;
         padding: 3px;
     }
 
     .dida-calendar-month-grid {
-        grid-template-rows: repeat(var(--dida-calendar-row-count, 6), minmax(72px, 1fr));
+        --dida-calendar-task-row-height: 16px;
+        grid-template-rows: repeat(var(--dida-calendar-row-count, 6), minmax(88px, 1fr));
     }
 
     .dida-calendar-task-chip {

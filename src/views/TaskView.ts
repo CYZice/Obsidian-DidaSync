@@ -1,4 +1,4 @@
-import { ItemView, Notice, WorkspaceLeaf } from 'obsidian';
+import { ItemView, Modal, Notice, WorkspaceLeaf } from 'obsidian';
 import DidaSyncPlugin from '../main';
 import { Menu, Platform } from 'obsidian';
 import { DatePickerModal } from '../modals/DatePickerModal';
@@ -6,16 +6,18 @@ import { ScopedPopup } from '../modals/TaskSchedulePicker';
 import { AddTaskModal } from '../modals/AddTaskModal';
 import { TaskDetailMenu } from '../TaskDetailMenu';
 import { getCalendarCompletedFetchDecision, hasCalendarCompletedCacheForRange } from '../calendarCompletedFetch';
-import { buildCalendarMonthGrid, CalendarMode, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarWeekRange, getCalendarYearRange, groupTasksByCalendarDate } from '../calendarMonth';
+import { buildCalendarMonthGrid, CalendarMode, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarTaskDate, getCalendarWeekRange, getCalendarYearRange, groupTopLevelCalendarTasksByDate } from '../calendarMonth';
 import { resolveTaskIndex } from '../taskIndex';
 import { formatTaskLine, parseTaskLine } from '../taskLineFormat';
-import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeIndex, getDidaTaskPath, getDidaTaskTreeKey, getDidaTaskTreeKeys, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from '../taskTree';
+import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeIndex, buildDidaTaskTreeNode, DidaTaskTreeNode, getDidaTaskPath, getDidaTaskTreeKey, getDidaTaskTreeKeys, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from '../taskTree';
 import { CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRecord, DidaNoteSyncRunState, DidaTask, DUPLICATE_LOCAL_FILE_MARKER, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, TaskScheduleInput } from '../types';
-import { formatMonthDay, formatMonthName, formatMonthShort, formatWeekdayNarrow, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, weekdayDate } from '../i18n';
+import { formatFullDate, formatMonthDay, formatMonthName, formatMonthShort, formatWeekdayNarrow, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, weekdayDate } from '../i18n';
 import { clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from '../timeGrid';
 import { appendValidatedSvg, compareProjectGroups, createTaskDetailCheckbox, debounce, getTimerRemainingSeconds, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
 
 export const TASK_VIEW_TYPE = "dida-task-view";
+
+type CalendarTaskEntry = { task: DidaTask; completed: boolean };
 
 export class TaskView extends ItemView {
     plugin: DidaSyncPlugin;
@@ -34,6 +36,7 @@ export class TaskView extends ItemView {
     calendarCompletedLoading: boolean;
     calendarCompletedMonthKey: string;
     calendarCompletedError: string;
+    private monthPreviewObserver: ResizeObserver | undefined;
     lastOpenTaskItem: HTMLElement | null = null;
     private readonly taskDetailMenu = new TaskDetailMenu();
     isPomodoroVisible: boolean;
@@ -1235,6 +1238,8 @@ export class TaskView extends ItemView {
     async onClose() {
         this.taskDetailMenu.close();
         ScopedPopup.activeWithin(this.containerEl)?.close();
+        this.monthPreviewObserver?.disconnect();
+        this.monthPreviewObserver = undefined;
         this.clearPomodoroInterval();
         this.stopPomodoroBackgroundSound();
         this.removeTaskComposerOutsidePointerHandler();
@@ -2074,6 +2079,8 @@ export class TaskView extends ItemView {
 
     async renderTaskList(options: { preserveSearch?: boolean } = {}) {
         this.taskDetailMenu.close();
+        this.monthPreviewObserver?.disconnect();
+        this.monthPreviewObserver = undefined;
         const container = this.containerEl.children[1];
         const expandedTaskId = this.lastOpenTaskItem?.querySelector(":scope > .dida-task-details")
             ? this.lastOpenTaskItem.dataset.taskId
@@ -3156,42 +3163,28 @@ export class TaskView extends ItemView {
     }
 
     getCalendarTasksForRange(range = getCalendarMonthRange(this.calendarDisplayDate)) {
+        const isVisible = (task: DidaTask) => {
+            if (!this.plugin.isTaskListItem(task)) return false;
+            const project = this.plugin.resolveTaskProjectInfo(task);
+            return (this.plugin.settings.showArchivedProjects || !project.isArchived)
+                && this.plugin.isProjectVisible(project.id, project.name);
+        };
+        const isInRange = (date: Date | null) => date !== null && date >= range.startDate && date <= range.endDate;
         const localTasks = (this.plugin.settings.tasks || [])
-            .map((task, index) => task ? { ...task, originalIndex: index } : task)
-            .filter((task) => {
-                if (!task) return false;
-                if (!this.plugin.isTaskListItem(task)) return false;
-                if (!this.showCompletedInCalendar && task.status === 2) return false;
-                const projectInfo = this.plugin.resolveTaskProjectInfo(task);
-                if (!this.plugin.settings.showArchivedProjects && projectInfo.isArchived) return false;
-                if (!this.plugin.isProjectVisible(projectInfo.id, projectInfo.name)) return false;
-                const rawDate = task.status === 2 ? task.completedTime || task.startDate || task.dueDate : task.startDate || task.dueDate;
-                if (!rawDate) return false;
-                const date = new Date(rawDate);
-                if (Number.isNaN(date.getTime())) return false;
-                if (task.status !== 2 && (date.getTime() < range.startDate.getTime() || date.getTime() > range.endDate.getTime())) return false;
-                return true;
-            });
-
+            .filter(isVisible);
         const pendingTasks = localTasks.filter((task) => task.status !== 2);
         const completedTasks = this.showCompletedInCalendar
             ? dedupeCalendarTasks([
                 ...localTasks.filter((task) => task.status === 2),
-                ...((this.plugin.settings.completedTasks || []) as DidaTask[])
-            ]).filter((task) => {
-                if (!task) return false;
-                const projectInfo = this.plugin.resolveTaskProjectInfo(task);
-                if (!this.plugin.settings.showArchivedProjects && projectInfo.isArchived) return false;
-                if (!this.plugin.isProjectVisible(projectInfo.id, projectInfo.name)) return false;
-                const completedAt = task.completedTime ? new Date(task.completedTime) : null;
-                if (!completedAt || Number.isNaN(completedAt.getTime())) return false;
-                return completedAt.getTime() >= range.startDate.getTime() && completedAt.getTime() <= range.endDate.getTime();
-            })
+                ...(this.plugin.settings.completedTasks || []).filter(isVisible)
+            ])
             : [];
 
         return {
-            pending: groupTasksByCalendarDate(pendingTasks as DidaTask[]),
-            completed: groupTasksByCalendarDate(completedTasks, true)
+            pending: groupTopLevelCalendarTasksByDate(pendingTasks.filter(task => isInRange(getCalendarTaskDate(task)))),
+            completed: groupTopLevelCalendarTasksByDate(completedTasks.filter(task =>
+                isInRange(task.completedTime ? new Date(task.completedTime) : null)), true),
+            childrenByParentId: buildDidaTaskTreeIndex([...pendingTasks, ...completedTasks]).childrenByParentId
         };
     }
 
@@ -3199,7 +3192,8 @@ export class TaskView extends ItemView {
         cellEl: HTMLElement,
         date: Date,
         pendingTasks: DidaTask[],
-        completedTasks: DidaTask[]
+        completedTasks: DidaTask[],
+        childrenByParentId: Map<string, DidaTask[]>
     ) {
         const dateHeader = cellEl.createDiv("dida-calendar-cell-header");
         const dateButton = dateHeader.createEl("button", {
@@ -3226,10 +3220,127 @@ export class TaskView extends ItemView {
         };
 
         const taskList = cellEl.createDiv("dida-calendar-cell-tasks");
-        [
+        const entries: CalendarTaskEntry[] = [
             ...pendingTasks.map((task) => ({ task, completed: false })),
             ...completedTasks.map((task) => ({ task, completed: true }))
-        ].forEach(({ task, completed }) => this.renderCalendarTaskChip(taskList, task, completed));
+        ];
+        if (this.calendarMode !== "month") {
+            entries.forEach((entry) => this.renderCalendarTaskChip(taskList, entry, () =>
+                this.openCalendarDayTasks(date, entries, childrenByParentId, entry.task)));
+            return;
+        }
+
+        if (entries.length === 0) return;
+
+        const more = taskList.createEl("button", {
+            cls: "dida-calendar-task-more",
+            attr: { "aria-haspopup": "dialog" }
+        });
+        more.hidden = true;
+        more.onclick = () => this.openCalendarDayTasks(date, entries, childrenByParentId);
+
+        const chips: HTMLElement[] = [];
+        const dateLabel = formatMonthDay(date, this.getLanguage());
+        return {
+            taskList,
+            resizePreview: (height: number) => {
+                const style = getComputedStyle(taskList);
+                const rowHeight = parseFloat(style.getPropertyValue("--dida-calendar-task-row-height"));
+                const gap = parseFloat(style.rowGap);
+                const slots = Math.floor((height + gap) / (rowHeight + gap));
+                // Reserve a row for the overflow button only when the day does not fit.
+                const visible = entries.length <= slots ? entries.length : Math.max(0, slots - 1);
+                while (chips.length > visible) chips.pop()!.remove();
+                while (chips.length < visible) {
+                    const entry = entries[chips.length];
+                    const chip = this.renderCalendarTaskChip(taskList, entry, () =>
+                        this.openCalendarDayTasks(date, entries, childrenByParentId, entry.task));
+                    taskList.insertBefore(chip, more);
+                    chips.push(chip);
+                }
+
+                const remaining = entries.length - visible;
+                more.hidden = remaining === 0;
+                if (remaining > 0) {
+                    const label = this.t("taskView.calendarMoreTasks", { count: remaining, date: dateLabel });
+                    more.textContent = `+${remaining}`;
+                    more.title = label;
+                    more.setAttribute("aria-label", label);
+                }
+            }
+        };
+    }
+
+    private openCalendarDayTasks(
+        date: Date,
+        entries: CalendarTaskEntry[],
+        childrenByParentId: Map<string, DidaTask[]>,
+        selectedTask?: DidaTask
+    ) {
+        const modal = new Modal(this.app);
+        modal.setTitle(formatFullDate(date, this.getLanguage()));
+        const list = modal.contentEl.createDiv("dida-calendar-day-task-list");
+        let selectedButton: HTMLButtonElement | undefined;
+        let expandedButton: HTMLButtonElement | undefined;
+
+        const renderTask = (container: HTMLElement, { task, children }: DidaTaskTreeNode, completed: boolean) => {
+            const item = container.createDiv("dida-calendar-day-task");
+            const row = item.createDiv("dida-calendar-day-task-row");
+            const heading = row.createDiv("dida-calendar-day-task-heading");
+            const button = heading.createEl("button", {
+                cls: "dida-calendar-day-task-button dida-task-main-row",
+                title: this.getTaskPathLabel(task),
+                attr: { "aria-expanded": "false" }
+            });
+            setIconElement(button.createSpan("dida-calendar-day-task-icon"), completed ? "circle-check" : "circle");
+            button.createSpan({
+                cls: completed ? "dida-task-completed" : "dida-task-title",
+                text: task.title || this.t("common.untitledTask")
+            });
+            button.onclick = () => {
+                expandedButton?.setAttribute("aria-expanded", "false");
+                if (this.resolveTaskOriginalIndex(task) !== -1) {
+                    this.toggleTaskDetails(row, task);
+                } else {
+                    this.toggleCompletedTaskDetails(row, task);
+                }
+                expandedButton = row.querySelector(".dida-task-details") ? button : undefined;
+                expandedButton?.setAttribute("aria-expanded", "true");
+            };
+            if (task === selectedTask) selectedButton = button;
+
+            if (children.length === 0) return;
+            const toggle = heading.createEl("button", {
+                cls: "dida-child-task-count dida-task-count-base dida-task-count-child dida-calendar-day-subtask-toggle"
+            });
+            const done = children.filter(child => child.task.status === 2).length;
+            let childList: HTMLElement | undefined;
+            const updateToggle = (collapsed: boolean) => {
+                this.renderChildCountControl(toggle, done, children.length, collapsed, true);
+                toggle.title = this.t(collapsed ? "taskView.expandSubtasks" : "taskView.collapseSubtasks");
+                toggle.setAttribute("aria-label", `${toggle.title} · ${done}/${children.length}`);
+                toggle.setAttribute("aria-expanded", String(!collapsed));
+            };
+            updateToggle(true);
+            toggle.onclick = () => {
+                if (!childList) {
+                    const branch = item.createDiv("dida-calendar-day-subtasks");
+                    children.forEach(child => renderTask(branch, child, child.task.status === 2));
+                    childList = branch;
+                } else {
+                    if (!childList.hidden && expandedButton && childList.contains(expandedButton)) expandedButton.click();
+                    childList.hidden = !childList.hidden;
+                }
+                updateToggle(childList.hidden);
+            };
+        };
+
+        for (const { task, completed } of entries) {
+            renderTask(list, buildDidaTaskTreeNode(task, childrenByParentId), completed);
+        }
+
+        modal.open();
+        selectedButton?.click();
     }
 
     renderCalendarWeekView(container: HTMLElement) {
@@ -3292,7 +3403,8 @@ export class TaskView extends ItemView {
                 cellEl,
                 date,
                 grouped.pending.get(key) || [],
-                grouped.completed.get(key) || []
+                grouped.completed.get(key) || [],
+                grouped.childrenByParentId
             );
         }
     }
@@ -3347,18 +3459,30 @@ export class TaskView extends ItemView {
         const selectedKey = this.selectedDate ? getCalendarDateKey(this.selectedDate) : "";
         const cells = buildCalendarMonthGrid(this.calendarDisplayDate);
         grid.style.setProperty("--dida-calendar-row-count", String(cells.length / 7));
+        const previews = new Map<Element, (height: number) => void>();
+        const observer = new ResizeObserver((resized) => {
+            for (const { target, contentRect } of resized) {
+                previews.get(target)?.(contentRect.height);
+            }
+        });
+        this.monthPreviewObserver = observer;
 
         cells.forEach((cell) => {
             const cellEl = grid.createDiv("dida-calendar-month-cell");
             if (!cell.inCurrentMonth) cellEl.addClass("is-outside-month");
             if (cell.key === todayKey) cellEl.addClass("is-today");
             if (cell.key === selectedKey) cellEl.addClass("is-selected");
-            this.renderCalendarGridDay(
+            const preview = this.renderCalendarGridDay(
                 cellEl,
                 cell.date,
                 grouped.pending.get(cell.key) || [],
-                grouped.completed.get(cell.key) || []
+                grouped.completed.get(cell.key) || [],
+                grouped.childrenByParentId
             );
+            if (preview) {
+                previews.set(preview.taskList, preview.resizePreview);
+                observer.observe(preview.taskList);
+            }
         });
     }
 
@@ -3452,20 +3576,20 @@ export class TaskView extends ItemView {
         }
     }
 
-    renderCalendarTaskChip(container: HTMLElement, task: DidaTask, completed: boolean) {
-        const chip = container.createDiv(completed ? "dida-calendar-task-chip is-completed" : "dida-calendar-task-chip");
+    private renderCalendarTaskChip(container: HTMLElement, { task, completed }: CalendarTaskEntry, openInDialog: () => void) {
+        const chip = container.createEl("button", {
+            cls: "dida-calendar-task-chip",
+            attr: { "aria-haspopup": "dialog" }
+        });
+        if (completed) chip.addClass("is-completed");
         chip.setCssStyles({ backgroundColor: completed ? "" : this.getTaskColor(task) });
-        if (task.parentId) chip.addClass("is-subtask");
         chip.title = this.getTaskPathLabel(task);
-        chip.textContent = `${task.parentId ? "↳ " : ""}${task.title || this.t("common.untitledTask")}`;
+        chip.textContent = task.title || this.t("common.untitledTask");
         chip.onclick = (event) => {
             event.stopPropagation();
-            if (this.resolveTaskOriginalIndex(task) !== -1) {
-                this.toggleTaskDetails(chip, task);
-            } else {
-                new Notice(this.t("taskView.completedOnlyInMonth"));
-            }
+            openInDialog();
         };
+        return chip;
     }
 
     isAllDayTask(task: any): boolean {

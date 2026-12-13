@@ -22,7 +22,8 @@
 
 | 任务侧边栏 | 时间块视图 |
 | :--: | :--: |
-| ![任务侧边栏](./assets/sidebar-view.png) | ![时间块视图](./assets/time-block-view.png) |
+| ![任务侧边栏中的项目和展开的子任务](./assets/readme/zh/task-sidebar.png) | ![同一组任务在当天的时间块](./assets/readme/zh/time-block.png) |
+| 按项目整理任务和子任务。 | 把任务安排到当天的时间轴上。 |
 
 ## 选择你的工作方式
 
@@ -35,6 +36,16 @@
 把 Markdown 的 `- [ ]` 关联到滴答任务；或按日、周、月、年把任务写进你的笔记模板。
 
 要创建子任务，请先在“同步”设置中开启“根据缩进创建子任务”，再同步或关联父任务，缩进其下方的 checkbox 并执行创建滴答任务。
+
+![任务写入笔记的设置](./assets/readme/zh/note-settings.png)
+
+### 按月安排，按年回顾
+
+周历、月历和年历都只显示或统计顶层任务。在周历或月历点开父任务，再点子任务计数即可展开。月历日期格放不下当天所有顶层任务时，点击「+N」查看完整列表。在年历勾选「显示已完成」，将鼠标悬停在高亮日期上，即可查看当天的待办和完成数量。
+
+![十二月的待办和已完成任务](./assets/readme/zh/month.png)
+
+![标出有任务日期的年历](./assets/readme/zh/year.png)
 
 ### 把闪念带回 Vault
 
@@ -82,7 +93,7 @@
 2. 点击 `浏览`，搜索 `DidaSync`。
 3. 安装并启用插件。
 
-![社区插件市场](./assets/market.png)
+![Obsidian 第三方插件市场中的 DidaSync](./assets/readme/zh/market.png)
 
 ### 手动安装
 

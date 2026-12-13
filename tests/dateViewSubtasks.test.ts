@@ -123,8 +123,9 @@ async function run() {
 
         const pending = grouped.pending.get("2026-06-26") || [];
         const completed = grouped.completed.get("2026-06-26") || [];
-        assert.ok(pending.some((task: any) => task.id === "child"));
-        assert.ok(completed.some((task: any) => task.id === "done-child"));
+        assert.deepEqual(pending.map((task: any) => task.id), ["parent"]);
+        assert.deepEqual(completed, []);
+        assert.deepEqual(grouped.childrenByParentId.get("parent")?.map((task: any) => task.id), ["child", "done-child"]);
 
         console.log("Date view subtask tests passed");
     } finally {
