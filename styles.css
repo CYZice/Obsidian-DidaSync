@@ -1909,10 +1909,54 @@
     padding: 1px 0;
 }
 
-.dida-task-detail-check-item input[type="checkbox"] {
-    border-radius: 50%;
-    transform: scale(0.85);
+.dida-task-detail-checkbox {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: var(--checkbox-size);
+    height: var(--checkbox-size);
     flex-shrink: 0;
+}
+
+.dida-task-detail-checkbox > input[type="checkbox"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    transform: none;
+    cursor: pointer;
+}
+
+.dida-task-detail-checkbox-icon {
+    display: inline-flex;
+    color: var(--text-muted);
+    pointer-events: none;
+}
+
+.dida-task-detail-checkbox-icon svg {
+    width: var(--checkbox-size);
+    height: var(--checkbox-size);
+}
+
+.dida-task-detail-checkbox-icon.is-checked {
+    display: none;
+    color: var(--interactive-accent);
+}
+
+.dida-task-detail-checkbox > input:checked ~ .dida-task-detail-checkbox-icon {
+    display: none;
+}
+
+.dida-task-detail-checkbox > input:checked ~ .dida-task-detail-checkbox-icon.is-checked {
+    display: inline-flex;
+}
+
+.dida-task-detail-checkbox > input:focus-visible ~ .dida-task-detail-checkbox-icon {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 2px;
+    border-radius: 50%;
 }
 
 .dida-task-detail-check-input {
@@ -2014,6 +2058,7 @@
 }
 
 .dida-task-detail-project svg {
+    display: block;
     width: 12px;
     height: 12px;
 }

@@ -11,7 +11,7 @@ import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeInd
 import { CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRecord, DidaNoteSyncRunState, DidaTask, DUPLICATE_LOCAL_FILE_MARKER, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, TaskScheduleInput } from '../types';
 import { formatMonthDay, formatMonthName, formatMonthShort, formatWeekdayNarrow, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, weekdayDate } from '../i18n';
 import { clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from '../timeGrid';
-import { appendValidatedSvg, compareProjectGroups, debounce, getTimerRemainingSeconds, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
+import { appendValidatedSvg, compareProjectGroups, createTaskDetailCheckbox, debounce, getTimerRemainingSeconds, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
 
 export const TASK_VIEW_TYPE = "dida-task-view";
 
@@ -4446,8 +4446,7 @@ export class TaskView extends ItemView {
                 if (currentTask.items && currentTask.items.length > 0) {
                     currentTask.items.forEach((item: any, idx: number) => {
                         const itemDiv = checkList.createDiv("dida-check-item dida-task-detail-check-item");
-                        const cb = itemDiv.createEl("input", { type: "checkbox" });
-                        cb.checked = item.status === 1;
+                        const cb = createTaskDetailCheckbox(itemDiv, item.status === 1, item.title || this.t("timeline.checkItemPlaceholder"));
 
                         const input = itemDiv.createEl("input", {
                             type: "text",
@@ -4470,6 +4469,7 @@ export class TaskView extends ItemView {
 
                         input.onchange = () => {
                             item.title = input.value;
+                            cb.setAttribute("aria-label", item.title || this.t("timeline.checkItemPlaceholder"));
                             this.updateSubtask(taskIndex, idx, item);
                         };
 
