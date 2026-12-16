@@ -1,23 +1,16 @@
 import { App, normalizePath, Notice, TFile } from "obsidian";
 import DidaSyncPlugin from "../main";
-import { DUPLICATE_LOCAL_FILE_MARKER, DidaNoteSyncRecord, DidaNoteSyncRunSource, DidaNoteSyncStatus, DidaNoteSyncSummary, DidaTask, INBOX_PROJECT_NAME } from "../types";
+import { DidaNoteLayout, DidaNoteSyncRecord, DidaNoteSyncRunSource, DidaNoteSyncStatus, DidaNoteSyncSummary, DidaTask, INBOX_PROJECT_NAME } from "../types";
 import { resolveWholeEntityConflict } from "../sync/WholeEntityConflictPolicy";
 import { LocalDeletionTracker } from "../sync/LocalDeletionTracker";
-
-interface ParsedNoteFile {
-    frontmatter: Record<string, any>;
-    body: string;
-}
+import { NoteFileIndex, notePathStem, readNoteFileIndex } from "../sync/NoteFileIndex";
+import { buildConflictStem, sanitizeNoteFilenameStem } from "../noteFilename";
+import { parseNoteDocument, renderNoteDocument } from "../noteDocument";
 
 interface NoteSyncOptions {
     silent?: boolean;
     suppressNoopNotice?: boolean;
     source?: DidaNoteSyncRunSource;
-}
-
-interface LocalNoteMatch {
-    file: TFile;
-    parsed: ParsedNoteFile;
 }
 
 /**
@@ -31,6 +24,7 @@ export class NoteSyncManager {
     app: App;
     plugin: DidaSyncPlugin;
     private localDeletionTracker: LocalDeletionTracker;
+    private renamingFiles = new Set<TFile>();
 
     constructor(app: App, plugin: DidaSyncPlugin) {
         this.app = app;
@@ -57,7 +51,8 @@ export class NoteSyncManager {
             }
 
             this.clearCachedNoteTasks();
-            await this.localDeletionTracker.scan();
+            const files: NoteFileIndex = new Map();
+            await this.localDeletionTracker.scan(files);
 
             const remoteNotes = await this.fetchRemoteNotes();
             summary.fetched = remoteNotes.length;
@@ -65,12 +60,12 @@ export class NoteSyncManager {
 
             for (const note of remoteNotes) {
                 try {
-                    const result = await this.syncRemoteNote(note);
+                    const result = await this.syncRemoteNote(note, files);
                     summary[result]++;
                 } catch (error: any) {
                     const message = this.normalizeErrorMessage(error, this.plugin.t("noteSync.failed"));
                     summary.errors.push(message);
-                    await this.markNoteError(note, message);
+                    this.markNoteError(note, message, files);
                 }
             }
 
@@ -111,6 +106,7 @@ export class NoteSyncManager {
                     projectViewMode: task.projectViewMode || sourceProject.viewMode
                 }, sourceProject);
                 if (normalized.kind !== "NOTE") return;
+                normalized.updatedAt = task.modifiedTime || task.updatedAt;
                 const didaId = normalized.didaId || normalized.id;
                 if (didaId && seen.has(didaId)) return;
                 if (didaId) seen.add(didaId);
@@ -133,10 +129,21 @@ export class NoteSyncManager {
         return true;
     }
 
+    async shouldSyncRename(file: TFile): Promise<boolean> {
+        if (!this.plugin.settings.didaNoteSyncTitleToFilename || this.renamingFiles.has(file)) return false;
+        const content = await this.app.vault.cachedRead(file);
+        if (!content.includes("didaNoteId")) return false;
+        const { frontmatter } = parseNoteDocument(content);
+        if (typeof frontmatter.didaNoteId !== "string") return false;
+        const record = this.findRecord(frontmatter.didaNoteId);
+        if ((this.plugin.settings.detachedSyncEntities || []).includes("note:" + frontmatter.didaNoteId)) return false;
+        return !!record && this.fileStemChanged(record, file);
+    }
+
     async forcePullRecord(didaId: string): Promise<boolean> {
-        const record = await this.ensureRecord(didaId);
+        const file = this.requireUniqueFile(didaId, await readNoteFileIndex(this.app));
+        const record = await this.ensureRecord(didaId, file);
         if (!record) throw new Error(this.plugin.t("noteSync.recordMissing"));
-        if (this.isDuplicateLocalFileError(record.error)) throw new Error(record.error || DUPLICATE_LOCAL_FILE_ERROR);
 
         const remoteNotes = await this.fetchRemoteNotes();
         const remote = remoteNotes.find((note) => (note.didaId || note.id) === didaId);
@@ -152,12 +159,13 @@ export class NoteSyncManager {
             return false;
         }
 
-        const body = this.buildLocalMarkdownBody(remote, this.getNoteBody(remote));
-        const hash = this.hashMarkdownBody(body);
-        const path = record.path || await this.buildUniqueNotePath(remote, didaId);
-        const file = await this.ensureNoteFile(path, remote);
-        await this.writeSyncedFile(file, remote, body, hash, "synced");
-        this.upsertRecord(remote, file.path, hash, "synced");
+        const layout = this.desiredLayout();
+        const body = this.getNoteBody(remote);
+        if (file) {
+            await this.applyNote(file, remote, body, layout, layout === "plain" || record.contentFormat === "plain");
+        } else {
+            await this.createSyncedNote(remote, layout);
+        }
         await this.persistManualActionSummary({
             synced: 1,
             pushed: 0,
@@ -167,21 +175,18 @@ export class NoteSyncManager {
     }
 
     async forcePushRecord(didaId: string): Promise<boolean> {
-        const record = await this.ensureRecord(didaId);
+        const file = this.requireUniqueFile(didaId, await readNoteFileIndex(this.app));
+        const record = await this.ensureRecord(didaId, file);
         if (!record) throw new Error(this.plugin.t("noteSync.recordMissing"));
-        if (this.isDuplicateLocalFileError(record.error)) throw new Error(record.error || DUPLICATE_LOCAL_FILE_ERROR);
 
-        const file = this.app.vault.getAbstractFileByPath(record.path);
-        if (!(file instanceof TFile)) throw new Error(this.plugin.t("noteSync.localMissing"));
+        if (!file) throw new Error(this.plugin.t("noteSync.localMissing"));
 
-        const parsed = await this.readParsedFile(file);
-        const body = parsed.body;
+        const parsed = await this.readParsedFile(file, didaId);
         const note: DidaTask = {
             id: didaId,
             didaId,
-            title: record.title || file.basename || "Untitled",
-            content: body,
-            desc: body,
+            title: record.title,
+            content: parsed.body,
             projectId: record.projectId || "",
             projectName: record.projectName,
             status: 0,
@@ -190,10 +195,18 @@ export class NoteSyncManager {
             etag: record.etag || undefined,
             updatedAt: record.remoteModifiedTime || undefined
         };
-        await this.pushLocalToRemote(note, body);
-        const hash = this.hashMarkdownBody(body);
-        await this.writeSyncedFile(file, note, body, hash, "synced");
-        this.upsertRecord(note, file.path, hash, "synced");
+        const layout = this.desiredLayout();
+        if (layout === "plain" || record.contentFormat === "plain") {
+            const title = layout === "plain" && this.fileStemChanged(record, file) ? file.basename : record.title;
+            const body = this.readLocalBody(parsed.body, record);
+            await this.pushLocalToRemote(note, body, title);
+            await this.applyNote(file, note, body, layout, layout !== (record.contentFormat || "heading") && title !== file.basename);
+        } else {
+            await this.pushLocalToRemote(note, parsed.body);
+            const hash = this.hashMarkdownBody(parsed.body);
+            await this.writeSyncedFile(file, note, parsed.body, hash, "synced");
+            this.upsertRecord(note, file.path, hash, "synced");
+        }
         await this.persistManualActionSummary({
             synced: 0,
             pushed: 1,
@@ -300,30 +313,30 @@ export class NoteSyncManager {
         return typeof message === "string" && message.trim() ? message.trim() : fallback;
     }
 
-    private async syncRemoteNote(note: DidaTask): Promise<"synced" | "pushed" | "conflicts" | "skipped"> {
+    private async syncRemoteNote(note: DidaTask, files: NoteFileIndex): Promise<"synced" | "pushed" | "conflicts" | "skipped"> {
         const didaId = note.didaId || note.id;
         if (!didaId) return "skipped";
 
-        const body = this.buildLocalMarkdownBody(note, this.getNoteBody(note));
-        const remoteHash = this.hashMarkdownBody(body);
-        const record = await this.ensureRecord(didaId, note);
-        if (record && this.isDuplicateLocalFileError(record.error)) {
-            throw new Error(record.error || DUPLICATE_LOCAL_FILE_ERROR);
-        }
-        if (record && this.localDeletionTracker.list().some(candidate => candidate.id === `note:${didaId}`)) {
-            return "skipped";
-        }
-
-        const path = record?.path || await this.buildUniqueNotePath(note, didaId);
-        const file = await this.ensureNoteFile(path, note);
-
-        if (!record) {
-            await this.writeSyncedFile(file, note, body, remoteHash, "synced");
-            this.upsertRecord(note, file.path, remoteHash, "synced");
+        const layout = this.desiredLayout();
+        if ((this.plugin.settings.detachedSyncEntities || []).includes("note:" + didaId)) return "skipped";
+        const file = this.requireUniqueFile(didaId, files);
+        const record = await this.ensureRecord(didaId, file, note);
+        if (!file) {
+            if (record) {
+                if (this.localDeletionTracker.list().some(candidate => candidate.id === "note:" + didaId)) return "skipped";
+                throw new Error(this.plugin.t("noteSync.localMissing"));
+            }
+            await this.createSyncedNote(note, layout);
             return "synced";
         }
 
-        const current = await this.readParsedFile(file);
+        const current = await this.readParsedFile(file, didaId);
+        if (layout === "plain" || record.contentFormat === "plain") {
+            return this.syncNoteWithFilename(note, record, file, current.body, layout);
+        }
+
+        const body = this.buildLocalMarkdownBody(note, this.getNoteBody(note));
+        const remoteHash = this.hashMarkdownBody(body);
         const localHash = this.hashMarkdownBody(current.body);
         const remoteChanged = this.remoteChanged(record, note, remoteHash);
         const localChanged = localHash !== record.lastSyncedContentHash;
@@ -371,16 +384,106 @@ export class NoteSyncManager {
         return "skipped";
     }
 
-    private async markNoteError(note: DidaTask, message: string) {
+    private desiredLayout(): DidaNoteLayout {
+        return this.plugin.settings.didaNoteSyncTitleToFilename ? "plain" : "heading";
+    }
+
+    private fileStemChanged(record: DidaNoteSyncRecord, file: TFile) {
+        const previousStem = record.localFileStem || notePathStem(record.path);
+        return !!previousStem && previousStem !== file.basename;
+    }
+
+    private readLocalBody(markdown: string, record: DidaNoteSyncRecord) {
+        if (record.contentFormat === "plain") return markdown;
+        const lines = markdown.split("\n");
+        const heading = (record.title || "Untitled").trim() || "Untitled";
+        if (lines[0]?.trimEnd() === "## " + heading) return lines.slice(1).join("\n");
+        return markdown;
+    }
+
+    private async syncNoteWithFilename(
+        note: DidaTask, record: DidaNoteSyncRecord, file: TFile, markdown: string, layout: DidaNoteLayout
+    ): Promise<"synced" | "pushed" | "skipped"> {
+        const previousLayout = record.contentFormat || "heading";
+        const migration = layout !== previousLayout;
+        const remoteTitle = note.title ?? "";
+        const baseTitle = record.title;
+        const localRenamed = layout === "plain" && this.fileStemChanged(record, file);
+        const remoteRenamed = remoteTitle !== baseTitle;
+        if (localRenamed && remoteRenamed && file.basename !== remoteTitle) {
+            throw new Error(this.plugin.t("noteSync.titleConflict"));
+        }
+        const title = localRenamed ? file.basename : remoteTitle;
+
+        const local = this.readLocalBody(markdown, record);
+        const remote = this.getNoteBody(note);
+        // Legacy hashes include the generated heading. Use the previous title
+        // so a cloud rename does not look like a cloud body edit.
+        const remoteAtBaseTitle = previousLayout === "plain"
+            ? this.normalizeNoteBody(remote)
+            : this.buildLocalMarkdownBody({ ...note, title: baseTitle }, remote);
+        const localChanged = this.hashMarkdownBody(markdown) !== record.lastSyncedContentHash;
+        const remoteChanged = this.hashMarkdownBody(remoteAtBaseTitle) !== record.lastSyncedContentHash;
+        const contentDiffers = this.hashMarkdownBody(this.normalizeNoteBody(local)) !==
+            this.hashMarkdownBody(this.normalizeNoteBody(remote));
+        let body = localChanged && !remoteChanged ? local : remote;
+        if (localChanged && remoteChanged && contentDiffers) {
+            const winner = resolveWholeEntityConflict({
+                localModifiedAt: file.stat.mtime,
+                remoteModifiedAt: note.updatedAt || note.modifiedTime
+            });
+            if (winner === "unresolvable") throw new Error(this.plugin.t("noteSync.conflictTimestampsUncomparable"));
+            if (winner === "local") body = local;
+        }
+
+        const projected = this.projectNoteBody({ ...note, title }, body, layout);
+        const push = title !== remoteTitle || (body === local && contentDiffers);
+        const rename = migration || (layout === "plain" && remoteRenamed && !localRenamed);
+        const refresh = this.remoteChanged(record, note, record.lastSyncedContentHash);
+        if (push) await this.pushLocalToRemote(note, body, title);
+        if (push || rename || refresh || this.hashMarkdownBody(projected) !== this.hashMarkdownBody(markdown)) {
+            await this.applyNote(file, note, body, layout, rename && !localRenamed, markdown);
+            return push ? "pushed" : "synced";
+        }
+        this.upsertRecord(note, file.path, record.lastSyncedContentHash, "synced", undefined, layout);
+        return "skipped";
+    }
+
+    private normalizeNoteBody(body: string) {
+        return body.replace(/\r\n/g, "\n").replace(/^\n+/, "").trimEnd();
+    }
+
+    private projectNoteBody(note: DidaTask, body: string, layout: DidaNoteLayout) {
+        return layout === "plain" ? this.normalizeNoteBody(body) : this.buildLocalMarkdownBody(note, body);
+    }
+
+    private async applyNote(file: TFile, note: DidaTask, body: string, layout: DidaNoteLayout, rename: boolean, expectedBody?: string) {
+        if (rename) await this.renameNoteFile(file, note, layout);
+        const projected = this.projectNoteBody(note, body, layout);
+        const hash = this.hashMarkdownBody(projected);
+        await this.writeSyncedFile(file, note, projected, hash, "synced", layout, expectedBody);
+        this.upsertRecord(note, file.path, hash, "synced", undefined, layout);
+    }
+
+    private async createSyncedNote(note: DidaTask, layout: DidaNoteLayout) {
+        const path = this.buildUniqueNotePath(note, layout);
+        const body = this.projectNoteBody(note, this.getNoteBody(note), layout);
+        const hash = this.hashMarkdownBody(body);
+        const file = await this.createNoteFile(path, note, body, hash, layout);
+        this.upsertRecord(note, file.path, hash, "synced", undefined, layout);
+    }
+
+    private markNoteError(note: DidaTask, message: string, files: NoteFileIndex) {
         const didaId = note.didaId || note.id;
         if (!didaId) return;
 
-        const record = await this.ensureRecord(didaId, note);
-        if (record && this.isDuplicateLocalFileError(record.error)) return;
-
-        const path = record?.path || await this.buildUniqueNotePath(note, didaId);
-        const hash = record?.lastSyncedContentHash || this.hashMarkdownBody(this.buildLocalMarkdownBody(note, this.getNoteBody(note)));
-        this.upsertRecord(note, path, hash, "error", message);
+        const record = this.findRecord(didaId);
+        if (record) {
+            record.status = "error";
+            record.error = message;
+        } else if (message === DUPLICATE_LOCAL_FILE_ERROR) {
+            this.upsertRecord(note, files.get(didaId)[0].path, "", "error", message);
+        }
     }
 
     private getNoteBody(note: DidaTask): string {
@@ -430,11 +533,12 @@ export class NoteSyncManager {
             (!!remoteModified && remoteModified !== record.remoteModifiedTime);
     }
 
-    private async pushLocalToRemote(note: DidaTask, body: string) {
+    private async pushLocalToRemote(note: DidaTask, body: string, title?: string) {
         const didaId = note.didaId || note.id;
         if (!didaId) throw new Error(this.plugin.t("noteSync.missingDidaId"));
-        const localNote = this.extractLocalNoteContent(body, note.title);
-        note.title = localNote.title;
+        const localNote = title === undefined
+            ? this.extractLocalNoteContent(body, note.title)
+            : { title, content: this.normalizeNoteBody(body) };
         const payload = {
             id: didaId,
             title: localNote.title,
@@ -449,6 +553,7 @@ export class NoteSyncManager {
             timeZone: note.timeZone || this.plugin.getUserTimeZone()
         };
         const updated = await this.plugin.apiClient.updateNote(didaId, payload);
+        note.title = localNote.title;
         if (updated && typeof updated === "object") {
             note.etag = updated.etag || note.etag;
             note.updatedAt = updated.modifiedTime || updated.updatedAt || new Date().toISOString();
@@ -457,44 +562,22 @@ export class NoteSyncManager {
         }
     }
 
-    private async ensureRecord(didaId: string, note?: DidaTask): Promise<DidaNoteSyncRecord | undefined> {
+    private requireUniqueFile(didaId: string, files: NoteFileIndex): TFile | undefined {
+        const matches = files.get(didaId) || [];
+        if (matches.length > 1) throw new Error(DUPLICATE_LOCAL_FILE_ERROR);
+        return matches[0];
+    }
+
+    private async ensureRecord(didaId: string, file?: TFile, note?: DidaTask): Promise<DidaNoteSyncRecord | undefined> {
         const existing = this.findRecord(didaId);
-        if (existing) return existing;
-
-        const matches = await this.findLocalFilesByDidaId(didaId);
-        if (matches.length === 0) return undefined;
-
-        if (matches.length > 1) {
-            const primary = matches[0];
-            const duplicateTitle = note?.title || primary.file.basename || "Untitled";
-            const duplicateNote: DidaTask = {
-                id: didaId,
-                didaId,
-                title: duplicateTitle,
-                content: primary.parsed.body,
-                desc: primary.parsed.body,
-                projectId: note?.projectId || "",
-                projectName: note?.projectName,
-                status: 0,
-                kind: "NOTE",
-                items: []
-            };
-            this.upsertRecord(
-                duplicateNote,
-                primary.file.path,
-                this.hashMarkdownBody(primary.parsed.body),
-                "error",
-                DUPLICATE_LOCAL_FILE_ERROR
-            );
-            return this.findRecord(didaId);
-        }
-
-        const adopted = this.buildRecordFromFile(matches[0].file, matches[0].parsed, note);
+        if (existing?.lastSyncedContentHash || !file) return existing;
+        const parsed = await this.readParsedFile(file, didaId);
+        const adopted = this.buildRecordFromFile(file, parsed, note);
         this.mergeRecord(adopted);
         return adopted;
     }
 
-    private buildRecordFromFile(file: TFile, parsed: ParsedNoteFile, note?: DidaTask): DidaNoteSyncRecord {
+    private buildRecordFromFile(file: TFile, parsed: ReturnType<typeof parseNoteDocument>, note?: DidaTask): DidaNoteSyncRecord {
         const frontmatter = parsed.frontmatter || {};
         const didaId = String(frontmatter.didaNoteId || note?.didaId || note?.id || "");
         const projectInfo = note && this.plugin.resolveTaskProjectInfo
@@ -502,7 +585,9 @@ export class NoteSyncManager {
             : { id: note?.projectId, name: note?.projectName || note?.projectId };
         return {
             didaId,
-            title: note?.title || file.basename || "Untitled",
+            title: typeof frontmatter.didaNoteTitle === "string" ? frontmatter.didaNoteTitle : note?.title ?? file.basename,
+            contentFormat: frontmatter.didaNoteLayout === "plain" ? "plain" : "heading",
+            localFileStem: this.normalizeOptionalString(frontmatter.didaNoteFileStem) || file.basename,
             path: file.path,
             projectId: projectInfo?.id || note?.projectId,
             projectName: projectInfo?.name || note?.projectName || note?.projectId,
@@ -538,54 +623,13 @@ export class NoteSyncManager {
         return trimmed ? trimmed : null;
     }
 
-    private isDuplicateLocalFileError(error?: string) {
-        return typeof error === "string" && error.includes(DUPLICATE_LOCAL_FILE_MARKER);
+    private async readParsedFile(file: TFile, didaId: string) {
+        const parsed = parseNoteDocument(await this.app.vault.cachedRead(file));
+        if (parsed.frontmatter.didaNoteId !== didaId) throw new Error(this.plugin.t("noteSync.localMissing"));
+        return parsed;
     }
 
-    private async findLocalFilesByDidaId(didaId: string): Promise<LocalNoteMatch[]> {
-        const matches: LocalNoteMatch[] = [];
-        for (const file of this.getNoteSyncMarkdownFiles()) {
-            const frontmatter = await this.getFileFrontmatter(file);
-            if (String(frontmatter.didaNoteId || "") !== didaId) continue;
-            matches.push({
-                file,
-                parsed: await this.readParsedFile(file)
-            });
-        }
-        return matches;
-    }
-
-    private getNoteSyncMarkdownFiles(): TFile[] {
-        const getMarkdownFiles = (this.app.vault as any)?.getMarkdownFiles;
-        if (typeof getMarkdownFiles !== "function") return [];
-        const files = getMarkdownFiles.call(this.app.vault);
-        if (!Array.isArray(files)) return [];
-
-        const root = normalizePath((this.plugin.settings.didaNoteSyncFolder || "").trim());
-        if (!root) {
-            return files.filter((file) => file instanceof TFile && !file.path.includes("/"));
-        }
-
-        const prefix = `${root}/`;
-        return files.filter((file) => file instanceof TFile && file.path.startsWith(prefix));
-    }
-
-    private async getFileFrontmatter(file: TFile): Promise<Record<string, any>> {
-        const cache = (this.app.metadataCache as any)?.getFileCache?.(file);
-        if (cache?.frontmatter && typeof cache.frontmatter === "object") {
-            return cache.frontmatter as Record<string, any>;
-        }
-        return (await this.readParsedFile(file)).frontmatter;
-    }
-
-    private async readParsedFile(file: TFile): Promise<ParsedNoteFile> {
-        const read = typeof (this.app.vault as any).cachedRead === "function"
-            ? (this.app.vault as any).cachedRead.bind(this.app.vault)
-            : this.app.vault.read.bind(this.app.vault);
-        return this.parseNoteFile(await read(file));
-    }
-
-    private async ensureNoteFile(path: string, note: DidaTask): Promise<TFile> {
+    private async createNoteFile(path: string, note: DidaTask, body: string, hash: string, layout: DidaNoteLayout): Promise<TFile> {
         const normalized = normalizePath(path.endsWith(".md") ? path : `${path}.md`);
         const parts = normalized.split("/").filter(Boolean);
         let current = "";
@@ -600,119 +644,75 @@ export class NoteSyncManager {
             }
         }
         const existing = this.app.vault.getAbstractFileByPath(normalized);
-        if (existing instanceof TFile) return existing;
-        if (existing) throw new Error(this.plugin.t("noteSync.notePathOccupiedByFolder", { path: normalized }));
-        const body = this.getNoteBody(note);
-        return await this.app.vault.create(normalized, this.renderFile(note, body, this.hashMarkdownBody(body), "synced"));
+        if (existing) throw new Error(this.plugin.t("noteSync.notePathOccupied", { path: normalized }));
+        return await this.app.vault.create(normalized, this.renderFile(note, body, hash, "synced", layout, notePathStem(normalized)));
     }
 
-    private async buildUniqueNotePath(note: DidaTask, didaId: string): Promise<string> {
-        const root = (this.plugin.settings.didaNoteSyncFolder || "DidaNotes").trim();
-        const fileName = `${this.slugify(note.title || "Untitled")}-${didaId.slice(-6)}.md`;
-        const basePath = normalizePath(root ? `${root}/${fileName}` : fileName);
-        if (this.isPathAvailable(basePath, didaId)) return basePath;
-
-        const stem = basePath.replace(/\.md$/i, "");
-        for (let i = 2; i < 1000; i++) {
-            const candidate = `${stem}-${i}.md`;
-            if (this.isPathAvailable(candidate, didaId)) return candidate;
+    private buildUniqueNotePath(note: DidaTask, layout: DidaNoteLayout, file?: TFile) {
+        const didaId = note.didaId || note.id;
+        const root = file
+            ? file.path.split("/").slice(0, -1).join("/")
+            : (this.plugin.settings.didaNoteSyncFolder ?? "DidaNotes").trim();
+        const base = layout === "plain"
+            ? sanitizeNoteFilenameStem(note.title)
+            : this.slugify(note.title || "Untitled") + "-" + didaId.slice(-6);
+        const occupied = new Set(this.app.vault.getAllLoadedFiles()
+            .filter(other => other !== file)
+            .map(other => other.path.toLowerCase()));
+        for (const record of this.plugin.settings.didaNoteSyncRecords || []) {
+            if (record.didaId !== didaId) occupied.add(record.path.toLowerCase());
         }
-        return `${stem}-${Date.now()}.md`;
+        for (let index = 0; ; index++) {
+            const stem = layout === "plain" ? buildConflictStem(base, index) : index === 0 ? base : base + "-" + (index + 1);
+            const path = normalizePath(root ? root + "/" + stem + ".md" : stem + ".md");
+            if (!occupied.has(path.toLowerCase())) return path;
+        }
     }
 
-    private isPathAvailable(path: string, didaId: string): boolean {
-        if (this.app.vault.getAbstractFileByPath(path)) return false;
-        return !(this.plugin.settings.didaNoteSyncRecords || []).some((record) => record.didaId !== didaId && record.path === path);
+    private async renameNoteFile(file: TFile, note: DidaTask, layout: DidaNoteLayout) {
+        const path = this.buildUniqueNotePath(note, layout, file);
+        if (path === file.path) return;
+        this.renamingFiles.add(file);
+        try {
+            await this.app.fileManager.renameFile(file, path);
+            const record = this.findRecord(note.didaId || note.id);
+            if (record) {
+                record.path = file.path;
+                record.localFileStem = file.basename;
+            }
+        } finally {
+            this.renamingFiles.delete(file);
+        }
     }
 
-    private async writeSyncedFile(file: TFile, note: DidaTask, body: string, hash: string, status: "synced" | "conflict") {
-        await this.app.vault.modify(file, this.renderFile(note, body, hash, status));
+    private async writeSyncedFile(file: TFile, note: DidaTask, body: string, hash: string, status: "synced" | "conflict", layout: DidaNoteLayout = "heading", expectedBody?: string) {
+        await this.app.vault.process(file, content => {
+            const { frontmatter, body: currentBody } = parseNoteDocument(content);
+            if (frontmatter.didaNoteId !== (note.didaId || note.id)) {
+                throw new Error(this.plugin.t("noteSync.localMissing"));
+            }
+            if (expectedBody !== undefined && expectedBody !== currentBody) {
+                throw new Error(this.plugin.t("noteSync.editedDuringSync"));
+            }
+            return this.renderFile(note, body, hash, status, layout, file.basename, frontmatter);
+        });
     }
 
-    private renderFile(note: DidaTask, body: string, hash: string, status: "synced" | "conflict") {
+    private renderFile(note: DidaTask, body: string, hash: string, status: "synced" | "conflict", layout: DidaNoteLayout, fileStem: string, existing?: Record<string, unknown>) {
         const didaId = note.didaId || note.id;
         const frontmatter = {
             didaNoteId: didaId,
             didaNoteKind: "NOTE",
             didaNoteSyncStatus: status,
+            didaNoteLayout: layout,
+            didaNoteTitle: note.title ?? "",
+            didaNoteFileStem: fileStem,
             didaEtag: note.etag || "",
             didaModifiedTime: (note as any).updatedAt || "",
             didaLastSyncedContentHash: hash,
             didaLastSyncedAt: new Date().toISOString()
         };
-        return this.stringifyMarkdown(frontmatter, body);
-    }
-
-    private stringifyMarkdown(frontmatter: Record<string, any>, body: string) {
-        const lines = ["---"];
-        Object.entries(frontmatter).forEach(([key, value]) => {
-            lines.push(`${key}: ${this.formatFrontmatterValue(value)}`);
-        });
-        lines.push("---");
-        const normalizedBody = body.replace(/\r\n/g, "\n").replace(/^\n+/, "").trimEnd();
-        if (!normalizedBody) {
-            return `${lines.join("\n")}\n`;
-        }
-        lines.push(normalizedBody, "");
-        return lines.join("\n");
-    }
-
-    private formatFrontmatterValue(value: unknown): string {
-        if (value === null || value === undefined) return "null";
-        if (typeof value === "number" && Number.isFinite(value)) return String(value);
-        if (typeof value === "boolean") return value ? "true" : "false";
-        const normalized = String(value).replace(/\r\n/g, "\n");
-        return `'${normalized.replace(/'/g, "''")}'`;
-    }
-
-    private parseNoteFile(content: string): ParsedNoteFile {
-        const normalized = content.replace(/\r\n/g, "\n");
-        if (!normalized.startsWith("---\n")) return { frontmatter: {}, body: normalized };
-        const marker = "\n---\n";
-        const end = normalized.indexOf(marker, 4);
-        if (end === -1) return { frontmatter: {}, body: normalized };
-        const rawFrontmatter = normalized.slice(4, end).split("\n");
-        const frontmatter: Record<string, any> = {};
-        rawFrontmatter.forEach((line) => {
-            const idx = line.indexOf(":");
-            if (idx === -1) return;
-            const key = line.slice(0, idx).trim();
-            const raw = line.slice(idx + 1).trim();
-            frontmatter[key] = this.parseFrontmatterValue(raw);
-        });
-        return {
-            frontmatter,
-            body: normalized.slice(end + marker.length).replace(/^\n/, "")
-        };
-    }
-
-    private parseFrontmatterValue(raw: string): any {
-        if (!raw) return "";
-
-        if (
-            raw.startsWith("\"") ||
-            raw.startsWith("{") ||
-            raw.startsWith("[") ||
-            raw === "null" ||
-            raw === "true" ||
-            raw === "false" ||
-            /^-?\d+(\.\d+)?$/.test(raw)
-        ) {
-            try {
-                return JSON.parse(raw);
-            } catch (_error) {
-            }
-        }
-
-        if (raw.startsWith("'") && raw.endsWith("'")) {
-            return raw.slice(1, -1).replace(/''/g, "'");
-        }
-
-        if (raw === "null") return null;
-        if (raw === "true") return true;
-        if (raw === "false") return false;
-        if (/^-?\d+(\.\d+)?$/.test(raw)) return Number(raw);
-        return raw;
+        return renderNoteDocument(frontmatter, body, existing);
     }
 
     private findRecord(didaId: string): DidaNoteSyncRecord | undefined {
@@ -741,7 +741,7 @@ export class NoteSyncManager {
         return missing;
     }
 
-    private upsertRecord(note: DidaTask, path: string, hash: string, status: "synced" | "conflict" | "error", error?: string) {
+    private upsertRecord(note: DidaTask, path: string, hash: string, status: "synced" | "conflict" | "error", error?: string, layout: DidaNoteLayout = "heading") {
         const didaId = note.didaId || note.id;
         if (!didaId) return;
         const noteWithProject = this.withSelectedNoteProjectFallback(note);
@@ -754,7 +754,9 @@ export class NoteSyncManager {
             : { id: noteWithProject.projectId, name: noteWithProject.projectName || noteWithProject.projectId };
         const next: DidaNoteSyncRecord = {
             didaId,
-            title: noteWithProject.title || "Untitled",
+            title: noteWithProject.title ?? "",
+            contentFormat: layout,
+            localFileStem: notePathStem(path),
             path,
             projectId: projectInfo.id || noteWithProject.projectId,
             projectName: projectInfo.name || noteWithProject.projectName || noteWithProject.projectId,

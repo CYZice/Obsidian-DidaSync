@@ -97,6 +97,7 @@ export default class DidaSyncPlugin extends Plugin {
     _recoverySyncPromise: Promise<any> | null = null;
     _lastRecoverySyncAt: number = 0;
     _autoSyncDeferredSince: number | null = null;
+    private noteRenameSyncTimer: number | null = null;
     _nativeTaskSyncTimeouts: Map<string, number> | null = null;
     _isUpdatingNativeTaskStatus: boolean = false;
     _taskStatusChangeTimeout: number | null = null;
@@ -253,6 +254,7 @@ export default class DidaSyncPlugin extends Plugin {
     }
 
     async onunload() {
+        if (this.noteRenameSyncTimer !== null) window.clearTimeout(this.noteRenameSyncTimer);
         if (this.mcpServerManager) {
             await this.mcpServerManager.stop();
         }
@@ -1551,14 +1553,27 @@ export default class DidaSyncPlugin extends Plugin {
 
     async syncDidaNotes(options: { silent?: boolean; source?: DidaNoteSyncRunSource } = {}) {
         try {
-            return await this.noteSyncManager.syncNow({
-                silent: options.silent,
-                source: options.source || "manual"
-            });
+            const source = options.source || "manual";
+            if (!this.settings.enableDidaNoteSync) {
+                return await this.noteSyncManager.syncNow({ silent: options.silent, source });
+            }
+            const result = await this.unifiedSyncEngine.run({ source, scope: "notes", silent: options.silent });
+            if (!result.noteSummary && result.failedOperations.length) throw new Error(result.failedOperations[0]);
+            return result.noteSummary;
         } catch (error: any) {
             if (!options.silent) new Notice(error?.message || this.t("notice.noteSyncFailed"));
             throw error;
         }
+    }
+
+    private scheduleNoteSyncAfterRename() {
+        if (this.noteRenameSyncTimer !== null) window.clearTimeout(this.noteRenameSyncTimer);
+        this.noteRenameSyncTimer = window.setTimeout(() => {
+            this.noteRenameSyncTimer = null;
+            if (!this.settings.enableDidaNoteSync || !this.settings.didaNoteSyncTitleToFilename ||
+                !this.settings.accessToken || !this.settings.didaNoteSyncProjectIds.length) return;
+            void this.unifiedSyncEngine.run({ source: "auto", scope: "notes", silent: true });
+        }, 1500);
     }
 
     showTaskNoteSyncModal(sourceFile?: TFile | null) {
@@ -2077,6 +2092,13 @@ export default class DidaSyncPlugin extends Plugin {
             if (this._cachedTaskLeaf && !leaves.includes(this._cachedTaskLeaf)) this._cachedTaskLeaf = null;
         }));
 
+        this.registerEvent(this.app.vault.on("rename", (file) => {
+            if (!(file instanceof TFile) || file.extension !== "md" || !this.settings.enableDidaNoteSync) return;
+            void this.noteSyncManager.shouldSyncRename(file).then(shouldSync => {
+                if (shouldSync) this.scheduleNoteSyncAfterRename();
+            }).catch(error => console.warn("DidaSync could not read the renamed note", error));
+        }));
+
         this.registerEvent(this.app.vault.on("modify", async (file) => {
             if (!this._isUpdatingNativeTaskStatus && this.settings.enableNativeTaskSync && file.extension === "md") {
                 const path = file.path;
@@ -2207,6 +2229,13 @@ export default class DidaSyncPlugin extends Plugin {
             await this.localDeletionTracker.detach(candidate);
             this.refreshTaskView();
             return;
+        }
+        if (candidate.entityKind === "note") {
+            await this.localDeletionTracker.scan();
+            if (!this.localDeletionTracker.list().some(item => item.id === candidateId)) {
+                this.refreshTaskView();
+                return;
+            }
         }
         await this.syncManager.deleteTaskInDidaList(candidate.remoteId, candidate.projectId || "inbox", false);
         if (candidate.entityKind === "note") await this.noteSyncManager.deleteLocalRecord(candidate.remoteId);
