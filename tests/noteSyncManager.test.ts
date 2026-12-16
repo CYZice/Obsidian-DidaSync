@@ -23,6 +23,8 @@ const obsidianMock = {
         constructor(message?: string) { if (message) notices.push(message); }
     },
     TFile: MockTFile,
+    parseYaml: require("js-yaml").load,
+    stringifyYaml: require("js-yaml").dump,
     normalizePath: (value: string) => value.replace(/\/+/g, "/")
 };
 
@@ -38,6 +40,7 @@ function makeApp() {
     const app = {
         vault: {
             getAbstractFileByPath: (path: string) => abstractFiles.get(path) || null,
+            getAllLoadedFiles: () => Array.from(abstractFiles.values()),
             getMarkdownFiles: () => Array.from(abstractFiles.values()).filter((file) => file instanceof MockTFile),
             createFolder: async (path: string) => abstractFiles.set(path, { path, children: [] }),
             create: async (path: string, content: string) => {
@@ -48,9 +51,26 @@ function makeApp() {
             },
             read: async (file: any) => vaultData.get(file.path) || "",
             cachedRead: async (file: any) => vaultData.get(file.path) || "",
+            process: async (file: any, transform: (content: string) => string) => {
+                const content = transform(vaultData.get(file.path) || "");
+                vaultData.set(file.path, content);
+                return content;
+            },
             modify: async (file: any, content: string) => {
                 file.stat.mtime = Math.max(Date.now(), file.stat.mtime + 1000);
                 vaultData.set(file.path, content);
+            }
+        },
+        fileManager: {
+            renameFile: async (file: MockTFile, path: string) => {
+                assert.equal(abstractFiles.has(path), false);
+                const content = vaultData.get(file.path);
+                abstractFiles.delete(file.path);
+                vaultData.delete(file.path);
+                file.path = path;
+                file.basename = path.split("/").pop().replace(/\.md$/i, "");
+                abstractFiles.set(path, file);
+                vaultData.set(path, content);
             }
         },
         metadataCache: {
@@ -73,11 +93,16 @@ function makePlugin(app: any) {
         t(key: MessageKey, params?: MessageParams) { return translate("zh", key, params); },
         settings: {
             enableDidaNoteSync: true,
+            didaNoteSyncTitleToFilename: false,
             accessToken: "token",
             didaNoteSyncFolder: "DidaNotes",
             didaNoteSyncProjectIds: ["p1"],
             didaNoteSyncRecords: [],
             didaNoteSyncLastRun: null,
+            syncDeletionCandidates: [],
+            detachedSyncEntities: [],
+            nativeTaskLinkIndex: {},
+            remoteInboxProjectId: "",
             tasks: [],
             projectCatalog: [
                 { id: "p1", name: "Notes Project", isArchived: false, isLocalOnly: false, kind: "NOTE", viewMode: "note" }
@@ -382,7 +407,158 @@ async function run() {
     assert.equal(tracker.list().length, 0);
     assert.equal(trackerRuntime.plugin.settings.detachedSyncEntities.includes("task:remote-task"), true);
 
+    await verifyNoteIdentity();
+    await verifyNoteTitleSync();
     console.log("NoteSyncManager tests passed");
+}
+
+async function verifyNoteIdentity() {
+    const { NoteSyncManager } = require("../src/managers/NoteSyncManager");
+    const { LocalDeletionTracker } = require("../src/sync/LocalDeletionTracker");
+    const { app, vaultData, abstractFiles } = makeApp();
+    const runtime = makePlugin(app);
+    const manager = new NoteSyncManager(app, runtime.plugin);
+    const tracker = new LocalDeletionTracker(app, runtime.plugin);
+    await manager.syncNow({ silent: true });
+    const original = runtime.plugin.settings.didaNoteSyncRecords[0].path;
+    const note = abstractFiles.get(original);
+    await app.fileManager.renameFile(note, "Moved/Meeting.md");
+    await app.vault.create(original, "An unrelated file\n");
+
+    await manager.syncNow({ silent: true });
+    assert.equal(runtime.plugin.settings.didaNoteSyncRecords[0].path, note.path);
+    assert.equal(runtime.plugin.settings.syncDeletionCandidates.length, 0);
+    assert.equal(runtime.updates.length, 0);
+    assert.equal(vaultData.get(original), "An unrelated file\n");
+
+    runtime.plugin.settings.didaNoteSyncRecords[0].path = original;
+    runtime.setRemote("forced pull reaches the moved note", "manual-v2");
+    await manager.forcePullRecord("note-1");
+    assert.match(vaultData.get(note.path), /forced pull reaches the moved note/);
+    assert.equal(vaultData.get(original), "An unrelated file\n");
+
+    runtime.plugin.settings.didaNoteSyncRecords[0].path = original;
+    await app.vault.modify(note, vaultData.get(note.path).replace("forced pull reaches the moved note", "manual push from moved note"));
+    await manager.forcePushRecord("note-1");
+    assert.equal(runtime.updates.at(-1).content, "manual push from moved note");
+
+    const duplicate = await app.vault.create("Moved/Copy.md", vaultData.get(note.path));
+    const result = await manager.syncNow({ silent: true });
+    assert.equal(result.errors.length, 1);
+    await assert.rejects(() => manager.forcePullRecord("note-1"), /didaNoteId/);
+    await assert.rejects(() => manager.forcePushRecord("note-1"), /didaNoteId/);
+    assert.equal(runtime.plugin.settings.syncDeletionCandidates.length, 0);
+    abstractFiles.delete(duplicate.path);
+    await manager.syncNow({ silent: true });
+    assert.equal(runtime.plugin.settings.didaNoteSyncRecords[0].status, "synced");
+
+    abstractFiles.delete(note.path);
+    await tracker.scan();
+    assert.equal(runtime.plugin.settings.syncDeletionCandidates[0].id, "note:note-1");
+    abstractFiles.set(note.path, note);
+    await tracker.scan();
+    assert.equal(runtime.plugin.settings.syncDeletionCandidates.length, 0, "rechecking before confirmation clears a restored note");
+
+    await app.vault.modify(note, "Damaged or replaced frontmatter\n");
+    const occupied = await manager.syncNow({ silent: true });
+    assert.equal(occupied.errors.length, 1);
+    assert.equal(runtime.plugin.settings.syncDeletionCandidates.length, 0);
+    assert.equal(runtime.updates.length, 1);
+}
+
+async function verifyNoteTitleSync() {
+    const { NoteSyncManager } = require("../src/managers/NoteSyncManager");
+    const { parseNoteDocument } = require("../src/noteDocument");
+    const { sanitizeNoteFilenameStem } = require("../src/noteFilename");
+    const { app, vaultData, abstractFiles } = makeApp();
+    const { plugin, setRemoteItems, setRemote, updates } = makePlugin(app);
+    const manager = new NoteSyncManager(app, plugin);
+    const remote = (title: string, content: string, etag = "remote-v2", modifiedTime = new Date(1000).toISOString()) => [{
+        id: "note-1", title, content, projectId: "p1", kind: "NOTE", etag, modifiedTime
+    }];
+
+    await manager.syncNow({ silent: true });
+    const file = abstractFiles.get(plugin.settings.didaNoteSyncRecords[0].path);
+    await app.vault.modify(file, vaultData.get(file.path).replace(
+        "\n---\n## Test Note", "\n\"user:label\": keep\ncustom:\n  nested: [1, 2]\ndidaCustom: untouched\n---\n## Test Note"
+    ));
+    await app.vault.create("DidaNotes/Test Note.md", "Existing note");
+    plugin.settings.didaNoteSyncTitleToFilename = true;
+    setRemoteItems(remote("Test Note", "updated remotely"));
+    assert.ok(file.stat.mtime > 1000);
+    await manager.syncNow({ silent: true });
+    assert.equal(file.path, "DidaNotes/Test Note (1).md");
+    assert.equal(vaultData.get("DidaNotes/Test Note.md"), "Existing note");
+    assert.equal(updates.length, 0, "newer local mtime without body edits must not overwrite the cloud");
+    const migrated = parseNoteDocument(vaultData.get(file.path));
+    assert.equal(migrated.body.trim(), "updated remotely");
+    assert.equal(migrated.frontmatter["user:label"], "keep");
+    assert.deepEqual(migrated.frontmatter.custom, { nested: [1, 2] });
+    assert.equal(migrated.frontmatter.didaCustom, "untouched");
+    assert.equal((await manager.syncNow({ silent: true })).skipped, 1);
+
+    // Independent edits on both sides are kept.
+    await app.vault.modify(file, vaultData.get(file.path).replace("updated remotely", "updated locally"));
+    setRemoteItems(remote("Cloud Title", "updated remotely", "remote-v3"));
+    await manager.syncNow({ silent: true });
+    assert.equal(file.basename, "Cloud Title");
+    assert.equal(updates.at(-1).content, "updated locally");
+    assert.equal(updates.at(-1).title, "Cloud Title");
+    assert.equal(await manager.shouldSyncRename(file), false);
+
+    // Detect a local rename even when the application missed the vault event.
+    await app.fileManager.renameFile(file, "DidaNotes/Local Title.md");
+    assert.equal(await manager.shouldSyncRename(file), true);
+    setRemoteItems(remote("Cloud Title", "body changed remotely", "remote-v4"));
+    await manager.syncNow({ silent: true });
+    assert.equal(updates.at(-1).title, "Local Title");
+    assert.equal(updates.at(-1).content, "body changed remotely");
+    assert.equal(await manager.shouldSyncRename(file), false);
+
+    await app.fileManager.renameFile(file, "DidaNotes/Local Competing Title.md");
+    setRemoteItems(remote("Cloud Competing Title", "body changed remotely", "remote-v5"));
+    const beforeConflict = updates.length;
+    assert.equal((await manager.syncNow({ silent: true })).errors.length, 1);
+    assert.equal(updates.length, beforeConflict);
+    await manager.forcePullRecord("note-1");
+    assert.equal(file.basename, "Cloud Competing Title");
+
+    // The first real Markdown heading must survive switching formats in both directions.
+    plugin.settings.didaNoteSyncTitleToFilename = false;
+    await app.vault.modify(file, vaultData.get(file.path).replace("body changed remotely", "## Agenda\n\nTasks"));
+    await manager.syncNow({ silent: true });
+    assert.equal(updates.at(-1).title, "Cloud Competing Title");
+    assert.equal(updates.at(-1).content, "## Agenda\n\nTasks");
+    assert.equal(file.basename, "Cloud Competing Title-note-1");
+    assert.match(vaultData.get(file.path), /## Cloud Competing Title\n\n## Agenda\n\nTasks/);
+    plugin.settings.didaNoteSyncTitleToFilename = true;
+    setRemoteItems(remote("Cloud Competing Title", "## Agenda\n\nTasks", "remote-v6"));
+    const beforeRoundTrip = updates.length;
+    await manager.syncNow({ silent: true });
+    assert.equal(file.basename, "Cloud Competing Title");
+    assert.equal(parseNoteDocument(vaultData.get(file.path)).body.trim(), "## Agenda\n\nTasks");
+    assert.equal(updates.length, beforeRoundTrip);
+
+    const legacyEnv = makeApp();
+    const legacyRuntime = makePlugin(legacyEnv.app);
+    const legacyManager = new NoteSyncManager(legacyEnv.app, legacyRuntime.plugin);
+    await legacyManager.syncNow({ silent: true });
+    const legacyRecord = legacyRuntime.plugin.settings.didaNoteSyncRecords[0];
+    delete legacyRecord.contentFormat;
+    delete legacyRecord.localFileStem;
+    legacyRuntime.plugin.settings.didaNoteSyncTitleToFilename = true;
+    const legacyFile = legacyEnv.abstractFiles.get(legacyRecord.path);
+    await legacyEnv.app.fileManager.renameFile(legacyFile, "DidaNotes/Renamed before migration.md");
+    assert.equal(await legacyManager.shouldSyncRename(legacyFile), true);
+    await legacyManager.syncNow({ silent: true });
+    assert.equal(legacyRuntime.updates.length, 1);
+    assert.equal(legacyRuntime.updates[0].title, "Renamed before migration");
+    assert.equal(parseNoteDocument(legacyEnv.vaultData.get(legacyFile.path)).body.trim(), "remote body");
+
+    assert.equal(sanitizeNoteFilenameStem("CON.txt"), "CON_.txt");
+    assert.equal(sanitizeNoteFilenameStem("  /?#  "), "\u672a\u547d\u540d");
+    assert.equal(sanitizeNoteFilenameStem("A/B: C?"), "A B C");
+    assert.equal(sanitizeNoteFilenameStem("😀".repeat(70)), "😀".repeat(55));
 }
 
 run()

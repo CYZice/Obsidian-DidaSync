@@ -74,7 +74,8 @@ export class UnifiedSyncEngine {
         let noteSummary: DidaNoteSyncSummary | undefined;
 
         context.setPhase("scanning", this.t("phase.scanning"));
-        await this.options.scanLocalDeletions?.();
+        // The note scope scans the vault while building its note identity index.
+        if (request.scope !== "notes") await this.options.scanLocalDeletions?.();
         if (request.scope === "all" || request.scope === "tasks") {
             try {
                 taskResult = await this.options.taskScope.runTaskScope(context);

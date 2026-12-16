@@ -1,4 +1,6 @@
 import { App, normalizePath, TFile } from "obsidian";
+import { parseNoteDocument, renderNoteDocument } from "../noteDocument";
+import { indexNoteFile, NoteFileIndex, notePathStem, readNoteFileIndex } from "./NoteFileIndex";
 import { DidaSyncSettings, SyncDeletionCandidate } from "../types";
 
 interface LocalDeletionHost {
@@ -14,7 +16,7 @@ export class LocalDeletionTracker {
         return this.host.settings.syncDeletionCandidates;
     }
 
-    async scan(): Promise<number> {
+    async scan(noteFiles: NoteFileIndex = new Map()): Promise<number> {
         const detected = new Map<string, SyncDeletionCandidate>();
         const detached = new Set(Array.isArray(this.host.settings.detachedSyncEntities) ? this.host.settings.detachedSyncEntities : []);
         const existing = new Map(this.list().map(candidate => [candidate.id, candidate]));
@@ -23,6 +25,7 @@ export class LocalDeletionTracker {
 
         for (const file of this.app.vault.getMarkdownFiles()) {
             const content = await this.app.vault.cachedRead(file);
+            indexNoteFile(noteFiles, file, content);
             const matches = content.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g);
             for (const match of matches) {
                 const remoteId = decodeURIComponent(match[1]);
@@ -56,11 +59,22 @@ export class LocalDeletionTracker {
             });
         }
 
+        let relinked = false;
         for (const record of this.host.settings.didaNoteSyncRecords || []) {
             const key = `note:${record.didaId}`;
             if (detached.has(key)) continue;
-            const file = record.path ? this.app.vault.getAbstractFileByPath(normalizePath(record.path)) : null;
-            if (file instanceof TFile) continue;
+            const matches = noteFiles.get(record.didaId) || [];
+            if (matches.length) {
+                if (matches.length === 1 && record.path !== matches[0].path) {
+                    if (!record.localFileStem && record.path) record.localFileStem = notePathStem(record.path);
+                    record.path = matches[0].path;
+                    relinked = true;
+                }
+                continue;
+            }
+            // A file without a verifiable ID at the recorded path may be a
+            // damaged note. Keep it out of the remote deletion review.
+            if (record.path && this.app.vault.getAbstractFileByPath(normalizePath(record.path)) instanceof TFile) continue;
             detected.set(key, existing.get(key) || {
                 id: key,
                 entityKind: "note",
@@ -107,7 +121,7 @@ export class LocalDeletionTracker {
             if (!taskExists && !currentLinkIndex[remoteId]) delete nextLinkIndex[remoteId];
         });
         const next = [...detected.values()];
-        const changed = JSON.stringify(this.list()) !== JSON.stringify(next)
+        const changed = relinked || JSON.stringify(this.list()) !== JSON.stringify(next)
             || JSON.stringify(previousLinkIndex) !== JSON.stringify(nextLinkIndex);
         this.host.settings.syncDeletionCandidates = next;
         this.host.settings.nativeTaskLinkIndex = nextLinkIndex;
@@ -120,10 +134,14 @@ export class LocalDeletionTracker {
         if (!Array.isArray(this.host.settings.detachedSyncEntities)) this.host.settings.detachedSyncEntities = [];
         if (!this.host.settings.detachedSyncEntities.includes(key)) this.host.settings.detachedSyncEntities.push(key);
         if (candidate.entityKind === "note") {
-            const file = candidate.path ? this.app.vault.getAbstractFileByPath(normalizePath(candidate.path)) : null;
-            if (file instanceof TFile) {
-                const content = await this.app.vault.read(file);
-                await this.app.vault.modify(file, content.replace(/^dida[A-Za-z0-9]+:.*(?:\r?\n|$)/gm, ""));
+            const matches = (await readNoteFileIndex(this.app)).get(candidate.remoteId) || [];
+            if (matches.length === 1) {
+                await this.app.vault.process(matches[0], content => {
+                    const current = parseNoteDocument(content);
+                    return current.frontmatter.didaNoteId === candidate.remoteId
+                        ? renderNoteDocument({}, current.body, current.frontmatter)
+                        : content;
+                });
             }
             this.host.settings.didaNoteSyncRecords = (this.host.settings.didaNoteSyncRecords || []).filter(record => record.didaId !== candidate.remoteId);
         } else {
