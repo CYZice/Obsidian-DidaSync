@@ -26,7 +26,7 @@ Run **Sync tasks to note** and choose a day, week, month, year, or custom range.
 
 Enable **Dida note sync**, select projects, and choose a destination folder. Run **Sync Dida notes to Obsidian**. Each remote NOTE is stored as a Markdown file that can be edited locally and synchronized again.
 
-Turn on **Sync note titles and filenames** to name each file after the Dida title. On the next sync, the plugin removes the ID suffix and the title heading it previously added to the body. Duplicate names get numbered suffixes. Renames sync in both directions. If both sides choose different titles before a sync, use **Pull from Dida** or **Push to Dida** on the note record. Turning the setting off restores the original file format and naming convention on the next sync.
+Turn on **Sync note titles and filenames** to name each file after the Dida title. On the next sync, the plugin removes the ID suffix and the title heading it previously added to the body. Duplicate names get numbered suffixes. Renames sync in both directions. If both sides choose different titles before a sync, use **Overwrite local with the remote version** or **Update remote with the local version** on the note record. Turning the setting off restores the original file format and naming convention on the next sync. [Title and filename sync](NOTE_SYNC_RENAME_EN.md)
 
 ## Calendar, time blocks, and Pomodoro
 
