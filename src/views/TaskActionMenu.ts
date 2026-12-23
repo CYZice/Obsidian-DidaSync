@@ -179,6 +179,17 @@ export class TaskActionMenu {
                 try { coords = this.editor.cursorCoords(true, "page"); } catch (t) { }
             }
             const rect = this.normalizeRectFromCoords(coords);
+            // Canvas editors can live inside a zoomed iframe.
+            const frame = this.getEditorElement()?.ownerDocument.defaultView?.frameElement;
+            if (rect && frame instanceof HTMLElement && frame.offsetWidth && frame.offsetHeight) {
+                const bounds = frame.getBoundingClientRect();
+                const x = bounds.width / frame.offsetWidth;
+                const y = bounds.height / frame.offsetHeight;
+                return {
+                    left: bounds.left + rect.left * x, right: bounds.left + rect.right * x,
+                    top: bounds.top + rect.top * y, bottom: bounds.top + rect.bottom * y
+                };
+            }
             if (rect) return rect;
         } catch (t) { }
 

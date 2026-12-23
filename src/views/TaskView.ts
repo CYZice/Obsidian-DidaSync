@@ -5101,6 +5101,10 @@ export class TaskView extends ItemView {
     async updateNativeTaskDueDate(task: DidaTask, oldDueDate: string | null | undefined, newDueDate: string | null | undefined) {
         try {
             this.plugin._isUpdatingNativeTaskStatus = true;
+            if (task.didaId) await this.plugin.updateCanvasTasks(new Map([[task.didaId, {
+                startDate: task.startDate || null, dueDate: newDueDate || null, isAllDay: task.isAllDay,
+                priority: task.priority || 0, repeatFlag: task.repeatFlag || null
+            }]]));
             for (const file of this.app.vault.getMarkdownFiles()) {
                 try {
                     const lines = (await this.app.vault.read(file)).split("\n");
@@ -5154,6 +5158,7 @@ export class TaskView extends ItemView {
     async updateNativeTaskTitle(task: DidaTask, oldTitle: string, newTitle: string) {
         try {
             this.plugin._isUpdatingNativeTaskStatus = true;
+            if (task.didaId) await this.plugin.updateCanvasTasks(new Map([[task.didaId, { title: newTitle }]]));
             for (const file of this.app.vault.getMarkdownFiles()) {
                 try {
                     const lines = (await this.app.vault.read(file)).split("\n");

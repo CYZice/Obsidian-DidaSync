@@ -168,9 +168,11 @@ async function run() {
     const reopened: string[] = [];
     let completedHistory: typeof remoteSnapshot = [];
     let savedStatuses: number[] = [];
+    const canvasUpdates: Map<string, unknown>[] = [];
     const snapshotPlugin = {
         ...syncPlugin,
-        settings: { ...syncPlugin.settings, tasks: snapshotTasks, reverseCompletionMeta: {}, syncConsistencyMeta: {} },
+        async updateCanvasTasks(changes: Map<string, unknown>) { canvasUpdates.push(changes); },
+        settings: { ...syncPlugin.settings, enableNativeTaskSync: true, tasks: snapshotTasks, reverseCompletionMeta: {}, syncConsistencyMeta: {} },
         apiClient: {
             ...syncPlugin.apiClient,
             async getCompletedTasks() { return completedHistory; },
@@ -199,6 +201,10 @@ async function run() {
     remoteSnapshot[0].status = 0;
     await snapshotManager.syncFromDidaList();
     assert.deepEqual(reopened, ["parent"]);
+    assert.deepEqual(canvasUpdates, [
+        new Map([["parent", { checkbox: "x" }], ["child", { checkbox: "x" }]]),
+        new Map([["parent", { checkbox: " " }]])
+    ]);
     assert.equal(snapshotEvents.length, 2, "unchanged completion should not be announced again");
 
     snapshotChild.status = 0;

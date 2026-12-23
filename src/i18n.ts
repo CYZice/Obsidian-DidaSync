@@ -830,6 +830,8 @@ const en = {
     "error.callbackServerStartSimple": "Could not start the OAuth callback server {host}:{port}: {message}",
 
     // -------------------------------------------------------- native task menu
+    "nativeTask.unavailable": "Cannot identify the original task. Reopen the task menu and try again.",
+    "nativeTask.createdUnlinked": "Task created, but the card could not be updated. Link the existing task instead of creating another.",
     "nativeTask.openActions": "Open Dida task actions",
     "nativeTask.addToDida": "Add to Dida",
 
@@ -1734,6 +1736,8 @@ const zh: Record<MessageKey, string> = {
     "oauthServer.missingCodeHint": "未收到授权码。",
     "error.callbackServerStartSimple": "无法启动 OAuth 回调服务 {host}:{port}: {message}",
 
+    "nativeTask.unavailable": "无法定位原任务，请重新打开任务菜单后再试。",
+    "nativeTask.createdUnlinked": "任务已创建，但未能写入卡片。请关联已有任务，以免重复创建。",
     "nativeTask.openActions": "打开滴答任务操作",
     "nativeTask.addToDida": "添加到滴答清单",
 

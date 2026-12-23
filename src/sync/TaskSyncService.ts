@@ -1,6 +1,6 @@
 import { Notice } from "obsidian";
 import DidaSyncPlugin from "../main";
-import { formatTaskLine } from "../taskLineFormat";
+import { formatTaskLine, TaskLineMetadata } from "../taskLineFormat";
 import { applyTaskScheduleToPayload, mergeRemoteTaskSchedule } from "../taskScheduleSync";
 import { SyncRunContext, SyncRunCoordinator } from "../sync/SyncRunCoordinator";
 import { resolvePendingTaskConflict } from "../sync/TaskConflictPolicy";
@@ -917,13 +917,25 @@ export class TaskSyncService {
                     result.failedScopes.push("completed-tasks");
                 }
             }
+            const canvasChanges = new Map<string, TaskLineMetadata>();
             // A parent's event must include children recovered from completed-task history.
             for (const { task, completed, completedTime } of completionChanges) {
                 if (this.plugin.isNoteSyncTaskLike(task) || (task.status === 2) !== completed) continue;
+                if (task.didaId) canvasChanges.set(task.didaId, { checkbox: completed ? "x" : " " });
                 if (completed) this.plugin.notifyRemoteTaskCompleted(task, completedTime);
                 else this.plugin.emitTaskUncompletedEvent(task);
             }
 
+            if (this.plugin.settings.enableNativeTaskSync) {
+                if (missingTaskVerificationSucceeded) {
+                    for (const task of this.plugin.settings.tasks) {
+                        if (task.remoteDeleted && task.didaId && !this.plugin.isNoteSyncTaskLike(task)) {
+                            canvasChanges.set(task.didaId, { didaId: null, disconnected: true });
+                        }
+                    }
+                }
+                await this.plugin.updateCanvasTasks(canvasChanges);
+            }
             const nativeCount = missingTaskVerificationSucceeded ? await this.markCompletedNativeTasksWithLinks(tasks) : 0;
             result.cleanupPerformed = missingTaskVerificationSucceeded;
             if (updatedCount > 0 || clearedNotePendingCount > 0 || deletedCount > 0 || extraCount > 0 || nativeCount > 0) {
