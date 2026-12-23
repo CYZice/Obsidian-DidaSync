@@ -1,8 +1,9 @@
-import { Editor, EditorPosition, getIconIds, getLanguage, MarkdownView, Menu, Modal, Notice, Platform, Plugin, setIcon, TFile, normalizePath } from 'obsidian';
+import { Editor, EditorPosition, getIconIds, getLanguage, Menu, Modal, Notice, Platform, Plugin, setIcon, TFile, normalizePath } from 'obsidian';
 import { COMPLETION_SOUND_DATA_URI } from "./completion-sound";
 import { localizedProjectName, MessageKey, MessageParams, ResolvedLanguage, resolveUiLanguage, translate } from './i18n';
 import { DidaApiClient } from './api/DidaApiClient';
 import { RRuleParser } from './core/RRuleParser';
+import { cardTarget, CardTarget, cardTexts, replaceCardLine, updateCards } from "./editor/CanvasTasks";
 import { createNativeTaskActionExtension } from './editor/NativeTaskActionExtension';
 import { TaskNoteSyncManager } from './managers/TaskNoteSyncManager';
 import { NativeTaskSyncManager } from './managers/NativeTaskSyncManager';
@@ -154,14 +155,17 @@ export default class DidaSyncPlugin extends Plugin {
         this.syncManager.attachUnifiedSyncEngine(this.unifiedSyncEngine);
         this.repeatTaskManager = new RepeatTaskManager(this);
         this.taskNoteSyncManager = new TaskNoteSyncManager(this.app, this);
-        this.registerEditorExtension(createNativeTaskActionExtension(lineNumber => {
-            const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-            const editor = view?.editor;
-            if (!editor) return;
+        this.registerEditorExtension(createNativeTaskActionExtension((info, lineNumber) => {
+            const editor = info?.editor;
+            const target = info && !info.file ? cardTarget(this.app, info) : undefined;
+            if (!editor || (!info.file && !target)) {
+                new Notice(this.t("nativeTask.unavailable"));
+                return;
+            }
             const line = editor.getLine(lineNumber);
             const cursor = { line: lineNumber, ch: line.length };
             editor.setCursor(cursor);
-            this.showTaskActionMenu(editor, cursor);
+            this.showTaskActionMenu(editor, cursor, target);
         }, () => this.settings.enableNativeTaskSync, (key, params) => this.t(key, params)));
 
         this.settingTab = new DidaSyncSettingTab(this.app, this);
@@ -2100,7 +2104,7 @@ export default class DidaSyncPlugin extends Plugin {
         }));
 
         this.registerEvent(this.app.vault.on("modify", async (file) => {
-            if (!this._isUpdatingNativeTaskStatus && this.settings.enableNativeTaskSync && file.extension === "md") {
+            if (!this._isUpdatingNativeTaskStatus && this.settings.enableNativeTaskSync && file instanceof TFile && (file.extension === "md" || file.extension === "canvas")) {
                 const path = file.path;
                 if (!this._nativeTaskSyncTimeouts) this._nativeTaskSyncTimeouts = new Map();
                 if (this._nativeTaskSyncTimeouts.has(path)) {
@@ -2111,7 +2115,8 @@ export default class DidaSyncPlugin extends Plugin {
                     if (this._isUpdatingNativeTaskStatus) return;
                     try {
                         const content = await this.app.vault.read(file);
-                        const nativeTasks = this.nativeTaskSyncManager.detectNativeTasks(content, file.path);
+                        const texts = file.extension === "canvas" ? cardTexts(content) : [content];
+                        const nativeTasks = texts.flatMap(text => this.nativeTaskSyncManager.detectNativeTasks(text, file.path));
                         let changed = false;
                         for (const nativeTask of nativeTasks) {
                             if (nativeTask.hasLink && nativeTask.didaId) {
@@ -2560,6 +2565,7 @@ export default class DidaSyncPlugin extends Plugin {
             }
             this.refreshTaskView();
             if (task.didaId) {
+                void this.updateCanvasTasks(new Map([[task.didaId, { checkbox: task.status === 2 ? "x" : " " }]]));
                 setTimeout(() => {
                     const leaves = this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE);
                     if (leaves.length > 0) {
@@ -2652,6 +2658,26 @@ export default class DidaSyncPlugin extends Plugin {
 
             if (this.settings.accessToken && task.didaId) {
                 this.deleteTaskInDidaList(task).catch(console.error);
+            }
+        }
+    }
+
+    async updateCanvasTasks(changes: Map<string, TaskLineMetadata>) {
+        if (!this.settings.enableNativeTaskSync || !changes.size) return;
+        for (const file of this.app.vault.getFiles()) {
+            if (file.extension !== "canvas") continue;
+            try {
+                await updateCards(this.app, file, text => {
+                    if (!text.includes("obsidian://dida-task")) return text;
+                    const lines = text.split("\n");
+                    for (const task of this.nativeTaskSyncManager.detectNativeTasks(text, file.path)) {
+                        const patch = task.didaId && changes.get(task.didaId);
+                        if (patch) lines[task.lineNumber] = formatTaskLine(task.originalLine, patch, this.t("common.untitledTask"));
+                    }
+                    return lines.join("\n");
+                });
+            } catch (error) {
+                console.warn("DidaSync: could not update Canvas", file.path, error);
             }
         }
     }
@@ -2893,15 +2919,20 @@ export default class DidaSyncPlugin extends Plugin {
         editor.setCursor({ line: cursor.line, ch: before.length + linkText.length });
     }
 
-    linkTaskToLine(editor: Editor, cursor: EditorPosition, task: DidaTask) {
-        const existingLine = editor.getLine(cursor.line);
+    async linkTaskToLine(editor: Editor, cursor: EditorPosition, task: DidaTask, target?: CardTarget, original?: string) {
+        const existingLine = target ? original.split("\n")[cursor.line] : editor.getLine(cursor.line);
         const existingParsed = parseTaskLine(existingLine);
         const fullTaskLine = formatTaskLineFromTask(task, existingParsed?.indent || "", existingParsed?.quotePrefix || "", this.t("common.untitledTask"));
+        if (target) {
+            const written = await replaceCardLine(this.app, target, original, cursor.line, fullTaskLine).catch(() => false);
+            if (!written) new Notice(this.t("nativeTask.unavailable"));
+            return;
+        }
         editor.setLine(cursor.line, fullTaskLine);
         editor.setCursor({ line: cursor.line, ch: fullTaskLine.length });
     }
 
-    showTaskActionMenu(editor: Editor, cursor: EditorPosition) {
+    showTaskActionMenu(editor: Editor, cursor: EditorPosition, target?: CardTarget) {
         try {
             if (!this.settings.enableNativeTaskSync) return;
             if (this.currentTaskActionMenu && this.currentTaskActionMenu.isOpen && this.currentTaskActionMenu.isSamePosition(editor, cursor)) return;
@@ -2909,20 +2940,25 @@ export default class DidaSyncPlugin extends Plugin {
                 this.currentTaskActionMenu.close();
                 this.currentTaskActionMenu = null;
             }
+            const original = target && editor.getValue();
             const menu = new TaskActionMenu(this.app, this, editor, cursor, (action, data) => {
-                this.handleTaskAction(editor, cursor, action, data);
+                if (target && editor.getValue() !== original) {
+                    new Notice(this.t("nativeTask.unavailable"));
+                    return;
+                }
+                this.handleTaskAction(editor, cursor, action, data, target);
             });
             this.currentTaskActionMenu = menu;
             menu.open();
         } catch (e) { }
     }
 
-    async handleTaskAction(editor: Editor, cursor: EditorPosition, action: string, data: any) {
+    async handleTaskAction(editor: Editor, cursor: EditorPosition, action: string, data: any, target?: CardTarget) {
         try {
             this.isTaskActionInProgress = true;
             const line = editor.getLine(cursor.line);
             if (action === "sync") {
-                await this.syncTaskToDidaList(editor, cursor, line);
+                await this.syncTaskToDidaList(editor, cursor, line, target);
             } else if (action === "date") {
                 const startDate = data?.startDate instanceof Date ? this.formatDidaDateTime(data.startDate) : null;
                 const dueDate = data?.dueDate instanceof Date ? this.formatDidaDateTime(data.dueDate) : null;
@@ -2932,7 +2968,7 @@ export default class DidaSyncPlugin extends Plugin {
                     dueDate,
                     isAllDay: hasSchedule ? data?.isAllDay === true : false,
                     repeatFlag: hasSchedule ? (data?.repeatFlag ?? null) : null
-                });
+                }, target);
             } else if (action === "priority") {
                 await this.updateTaskLineMetadata(editor, cursor, line, {
                     priority: data.priority
@@ -2942,13 +2978,12 @@ export default class DidaSyncPlugin extends Plugin {
                     repeatFlag: data.repeatFlag
                 });
             } else if (action === "search") {
+                const original = target && editor.getValue();
                 this.showTaskSuggestions(editor, cursor, (task) => {
-                    this.linkTaskToLine(editor, cursor, task);
+                    void this.linkTaskToLine(editor, cursor, task, target, original);
                 });
-            } else if (action === "selectTask") {
-                if (data && data.task) {
-                    this.linkTaskToLine(editor, cursor, data.task);
-                }
+            } else if (action === "selectTask" && data?.task) {
+                await this.linkTaskToLine(editor, cursor, data.task, target, target && editor.getValue());
             }
             setTimeout(() => {
                 this.isTaskActionInProgress = false;
@@ -2960,7 +2995,7 @@ export default class DidaSyncPlugin extends Plugin {
         }
     }
 
-    async syncTaskToDidaList(editor: Editor, cursor: EditorPosition, line: string) {
+    async syncTaskToDidaList(editor: Editor, cursor: EditorPosition, line: string, target?: CardTarget) {
         try {
             if (this.settings.accessToken) {
                 const parsedLine = parseTaskLine(line);
@@ -2973,7 +3008,8 @@ export default class DidaSyncPlugin extends Plugin {
                         new Notice(this.t("notice.taskAlreadySynced"), 3000);
                         return;
                     }
-                    const activeFilePath = this.app.workspace.getActiveFile()?.path || "";
+                    const original = target && editor.getValue();
+                    const activeFilePath = target?.file.path || this.app.workspace.getActiveFile()?.path || "";
                     const parentTask = this.settings.enableIndentedSubtasks
                         ? this.nativeTaskSyncManager.findParentTask(editor.getValue(), activeFilePath, cursor.line)
                         : null;
@@ -3012,7 +3048,8 @@ export default class DidaSyncPlugin extends Plugin {
                         parentId
                     });
                     if (created && created.id) {
-                        editor.setLine(cursor.line, formatTaskLine(line, { didaId: created.id, disconnected: false }, this.t("common.untitledTask")));
+                        const linked = formatTaskLine(line, { didaId: created.id, disconnected: false }, this.t("common.untitledTask"));
+                        if (!target) editor.setLine(cursor.line, linked);
                         const task: DidaTask = {
                             id: Date.now().toString(),
                             title: parsedLine.title,
@@ -3044,7 +3081,8 @@ export default class DidaSyncPlugin extends Plugin {
                         };
                         this.settings.tasks.push(task);
                         await this.saveSettings();
-                        new Notice(this.t("notice.taskSynced"), 3000);
+                        const written = !target || await replaceCardLine(this.app, target, original, cursor.line, linked).catch(() => false);
+                        new Notice(this.t(written ? "notice.taskSynced" : "nativeTask.createdUnlinked"), written ? 3000 : 8000);
                         this.refreshTaskView();
                     } else {
                         new Notice(this.t("notice.syncFailed"));
@@ -3230,7 +3268,7 @@ export default class DidaSyncPlugin extends Plugin {
         }
     }
 
-    async updateTaskLineMetadata(editor: Editor, cursor: EditorPosition, line: string, metadata: TaskLineMetadata) {
+    async updateTaskLineMetadata(editor: Editor, cursor: EditorPosition, line: string, metadata: TaskLineMetadata, target?: CardTarget) {
         const parsed = parseTaskLine(line);
         if (!parsed) {
             new Notice(this.t("notice.taskFormatUnrecognized"));
@@ -3242,7 +3280,7 @@ export default class DidaSyncPlugin extends Plugin {
         if (!next) return;
         if (!next.didaId) {
             if (metadata.startDate || metadata.dueDate) {
-                await this.syncTaskToDidaList(editor, cursor, newLine);
+                await this.syncTaskToDidaList(editor, cursor, newLine, target);
             }
             return;
         }

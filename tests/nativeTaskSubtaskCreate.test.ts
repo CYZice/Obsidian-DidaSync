@@ -204,7 +204,72 @@ async function run() {
             assert.deepEqual(notices, ["error.subtaskProjectMismatch"]);
         }
 
-        console.log("Native Markdown subtask creation tests passed");
+        {
+            const { plugin, editor, taskLine, cursor, requests } = makePlugin({ hasParent: false });
+            const { cardTarget, cardTexts, replaceCardLine, transformCanvas } = require("../src/editor/CanvasTasks");
+            const file = { path: "Board.canvas", extension: "canvas" };
+            const target = { file, id: "a" };
+            const board = {
+                nodes: [
+                    { id: "a", type: "text", text: taskLine, x: 0, custom: { color: "1" } },
+                    { id: "b", type: "text", text: taskLine },
+                    { id: "c", type: "file", file: "Plan.md", text: taskLine }
+                ],
+                edges: [{ id: "edge", fromNode: "a", toNode: "b" }],
+                extra: true
+            };
+            let disk = JSON.stringify(board);
+            const leaves: any[] = [];
+            plugin.app.workspace.getLeavesOfType = () => leaves;
+            plugin.app.vault = {
+                getFiles: () => [file],
+                cachedRead: async () => disk,
+                process: async (_file: unknown, change: (text: string) => string) => {
+                    const current = JSON.parse(disk);
+                    current.nodes[0].x = 123;
+                    disk = change(JSON.stringify(current));
+                }
+            };
+            plugin.settings.enableNativeTaskSync = true;
+            assert.deepEqual(cardTexts(disk), [taskLine, taskLine]);
+            assert.equal(transformCanvas(disk, (text: string) => text), disk);
+            assert.throws(() => transformCanvas("broken", () => "oops"));
+            await plugin.syncTaskToDidaList(editor, cursor, taskLine, target);
+            assert.equal(requests.length, 1);
+            const saved = JSON.parse(disk);
+            assert.match(saved.nodes[0].text, /didaId=child123/);
+            assert.deepEqual(saved, { ...board, nodes: [{ ...board.nodes[0], x: 123, text: saved.nodes[0].text }, ...board.nodes.slice(1)] });
+            await plugin.updateCanvasTasks(new Map([["child123", { checkbox: "x" }]]));
+            assert.match(cardTexts(disk)[0], /- \[x\]/);
+            await plugin.updateCanvasTasks(new Map([["child123", { checkbox: " " }]]));
+            assert.equal(cardTexts(disk)[0], saved.nodes[0].text);
+
+            const before = disk;
+            let live = "inserted\n" + taskLine;
+            const active = {
+                getValue: () => live,
+                setLine: (index: number, value: string) => {
+                    const lines = live.split("\n");
+                    lines[index] = value;
+                    live = lines.join("\n");
+                }
+            };
+            const node = { id: "a", isEditing: true, child: { editor: active }, getData: () => ({ type: "text" }), setText() { assert.fail(); } };
+            const canvas = { nodes: new Map([["a", node]]), requestSave() { assert.fail(); } };
+            leaves.push({ view: { file, canvas } });
+            assert.deepEqual(cardTarget(plugin.app, { node, editor: active }), target);
+            assert.equal(cardTarget(plugin.app, { node: { ...node }, editor: active }), undefined);
+            await plugin.linkTaskToLine(active, cursor, plugin.settings.tasks[0], target, taskLine);
+            assert.match(live, /^inserted\n- \[ \] Root .*didaId=child123/);
+            live = taskLine + "\n" + taskLine;
+            assert.equal(await replaceCardLine(plugin.app, target, taskLine, 0, "wrong"), false);
+            live = "edited";
+            assert.equal(await replaceCardLine(plugin.app, target, taskLine, 0, "wrong"), false);
+            assert.equal(live, "edited");
+            assert.equal(disk, before);
+        }
+
+        console.log("Native Markdown subtask creation and Canvas task tests passed");
     } finally {
         (Module as any)._load = originalLoad;
     }
