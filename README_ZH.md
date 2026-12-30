@@ -110,6 +110,10 @@
 
 授权失败、移动端手动授权或同步异常，请查看[使用指南中的常见问题](./docs/USER_GUIDE_ZH.md#常见问题)。
 
+### 多设备同步时请排除 `.obsidian/plugins/didasync/data.json`
+
+请在每台设备上单独授权。这个文件包含授权凭据、本地缓存和待同步操作。用 Syncthing 等工具同步整个仓库时，请将它加入忽略列表，避免多台设备互相覆盖或重复提交任务。切换设备前，请先完成同步，尤其是尚未上传的本地编辑。
+
 ## 支持
 
 欢迎提交 [Issue](https://github.com/CYZice/Obsidian-DidaSync/issues) 或 Pull Request。

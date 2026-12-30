@@ -191,6 +191,10 @@ If you use DidaSync mainly as a personal plugin, you can ignore MCP at first and
 - When MCP service is enabled, the plugin starts a local HTTP server bound to `127.0.0.1` and protects it with your configured token.
 - OAuth tokens, MCP tokens, and plugin settings are stored locally using Obsidian's plugin data storage.
 
+### Do not sync `data.json` between devices
+
+Exclude `.obsidian/plugins/didasync/data.json` from vault sync (for example, in Syncthing’s `.stignore`). It contains OAuth and MCP tokens, a local task cache and pending operations. Sharing it can overwrite edits or replay queued tasks. Authorize each device separately and finish syncing local changes before switching devices.
+
 ## Support
 
 If DidaSync is helpful, consider starring the repository or opening an issue to help improve it.
