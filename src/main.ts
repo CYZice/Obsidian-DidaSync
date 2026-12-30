@@ -231,6 +231,17 @@ export default class DidaSyncPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: 'refresh-todo-blocks',
+            name: this.t('taskNote.submitBlocks'),
+            checkCallback: checking => {
+                const file = this.app.workspace.getActiveFile();
+                if (!file || file.extension !== "md") return false;
+                if (!checking) void this.taskNoteSyncManager.syncDidaBlocksInFile(file);
+                return true;
+            }
+        });
+
+        this.addCommand({
             id: 'create-task-summary-note',
             name: this.t('taskNote.summaryAction'),
             callback: () => new TaskNoteSyncModal(this.app, this, null, { mode: "note" }).open()
@@ -1615,7 +1626,7 @@ export default class DidaSyncPlugin extends Plugin {
                     .setIcon("list-plus")
                     .onClick(() => this.showTaskNoteSyncModal(file));
             });
-            if (editor.getValue().includes("didasync:")) {
+            if (this.taskNoteSyncManager.hasTodoBlocks(editor.getValue())) {
                 menu.addItem(item => item.setTitle(this.t("taskNote.submitBlocks"))
                     .setIcon("refresh-cw").onClick(() => this.taskNoteSyncManager.syncDidaBlocksInFile(file)));
             }

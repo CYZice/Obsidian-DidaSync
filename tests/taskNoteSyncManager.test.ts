@@ -126,6 +126,10 @@ async function run() {
 
     const manual = "> - [ ] Pinned [Dida](obsidian://dida-task?didaId=r2)";
     const legacy = '> [!todo] {"range":"2026-06-26"}';
+    assert.equal(manager.hasTodoBlocks(legacy), true);
+    assert.equal(manager.hasTodoBlocks('> [!didasync] {"range":"today"}'), true);
+    assert.equal(manager.hasTodoBlocks("> [!todo] Personal"), false);
+    assert.equal(manager.hasTodoBlocks(["```md", legacy, "```"].join("\n")), false);
     vaultData.set(file.path, [
         "# Review", "", "> [!todo] Notes", '> <!-- didasync:config {"range":"2026-06-25"} -->',
         "> <!-- didasync:start -->", "> <!-- didasync:generated r2 -->",
@@ -205,6 +209,22 @@ async function run() {
     plugin.apiClient.filterTasks = async () => Array(200).fill(open);
     await manager.syncDidaBlocksInFile(file);
     assert.equal(vaultData.get(file.path), project);
+    plugin.settings.accessToken = "";
+    await manager.syncDidaBlocksInFile(file);
+    assert.equal(vaultData.get(file.path), project);
+    assert.ok(notices.at(-1)?.includes(plugin.t("error.oauthRequired")));
+    plugin.settings.accessToken = "token";
+    const second = project.replace("id:p1", "id:p2").replace(/open/g, "other");
+    vaultData.set(file.path, project + "\n\n" + second);
+    plugin.apiClient.filterTasks = async filters => {
+        if (filters.projectIds[0] === "p2") throw new Error("offline");
+        return [{ ...open, title: "Updated [A]" }];
+    };
+    await manager.syncDidaBlocksInFile(file);
+    const partial = vaultData.get(file.path)!;
+    assert.ok(partial.includes("Updated [A]"));
+    assert.ok(partial.endsWith(second));
+    assert.ok(notices[notices.length - 1]?.includes("第 2 个待办块：offline"));
     console.log("TaskNoteSyncManager tests passed");
 }
 

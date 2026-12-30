@@ -117,6 +117,10 @@ export class TaskNoteSyncManager {
         }
     }
 
+    hasTodoBlocks(content: string) {
+        return content.includes("{") && this.parseBlocks(content.split(/\r?\n/)).length > 0;
+    }
+
     private parseBlocks(lines: string[]) {
         return parseDidaSyncBlocks(lines, this.plugin.settings.taskNoteSyncTargetBlockHeader, this.plugin.settings.taskNoteSyncWeekStart);
     }
@@ -214,21 +218,38 @@ export class TaskNoteSyncManager {
             const blocks = this.parseBlocks(lines).filter(block =>
                 (!automatic || block.hiddenConfig) && (lineIndex === undefined || block.lineIndex === lineIndex));
             let synced = 0;
-            for (const block of blocks.reverse()) {
+            let failed = 0;
+            let reason = "";
+            let failedBlock = 0;
+            for (let i = blocks.length - 1; i >= 0; i--) {
+                const block = blocks[i];
                 if (block.error) continue;
-                lines = await this.populateBlock(lines, block);
-                synced++;
+                try {
+                    lines = await this.populateBlock(lines, block);
+                    synced++;
+                } catch (error) {
+                    failed++;
+                    failedBlock = i + 1;
+                    reason = error instanceof Error ? error.message : this.plugin.t("error.unknown");
+                    if (automatic) console.warn("DidaSync: skipped todo block", block.lineIndex + 1, reason);
+                }
             }
-            if (!synced) {
+            if (!synced && !failed) {
                 if (!automatic) new Notice(this.plugin.t(blocks.length ? "taskNote.noBlocksSynced" : "taskNote.noBlocksInFile"));
                 return;
             }
             if (automatic && this.app.workspace.getActiveFile() !== file) return;
-            await this.commitBlockEdit(file, content, lines.join(eol), editor);
+            if (synced) await this.commitBlockEdit(file, content, lines.join(eol), editor);
             if (!automatic) {
-                const skipped = blocks.length - synced;
+                const skipped = blocks.length - synced - failed;
+                if (blocks.length === 1 && failed) {
+                    new Notice(this.plugin.t("taskNote.blocksSyncFailed", { message: reason }));
+                    return;
+                }
+                const configNotice = skipped ? this.plugin.t("taskNote.blocksSkipped", { count: skipped }) : "";
+                const failureNotice = failed ? this.plugin.t("taskNote.blocksUnchanged", { count: failed, index: failedBlock, reason }) : "";
                 new Notice(this.plugin.t("taskNote.blocksSynced", {
-                    count: synced, skipped: skipped ? this.plugin.t("taskNote.blocksSkipped", { count: skipped }) : ""
+                    count: synced, skipped: configNotice + failureNotice
                 }));
             }
         } catch (e) {
@@ -316,6 +337,9 @@ export class TaskNoteSyncManager {
         const normalizedProjectKeys = Array.isArray(projectKeys) ? projectKeys.filter(Boolean) : [];
         if (shouldFilterProjects && normalizedProjectKeys.length === 0) return [];
 
+        if (requireComplete && this.plugin.settings.taskNoteSyncUseRemoteQuery && !this.plugin.settings.accessToken) {
+            throw new Error(this.plugin.t("error.oauthRequired"));
+        }
         if (this.plugin.settings.taskNoteSyncUseRemoteQuery && this.plugin.settings.accessToken) {
             try {
                 const dates: { startDate?: string; endDate?: string } = {};

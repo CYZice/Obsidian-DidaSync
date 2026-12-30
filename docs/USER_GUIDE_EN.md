@@ -25,7 +25,8 @@ When **Create subtasks from indentation** is enabled, indented checkboxes become
 Open a note and choose **Insert to-do block** from the editor context menu, the list-plus ribbon button, or the command palette. Choose dates and lists to insert native Markdown checkboxes.
 
 - Use a fixed date or range for journals. When DidaSync recognizes the note’s date, it selects that period by default.
-- Use **Today** or **This week** for a rolling dashboard. New blocks in the active note refresh after a successful task sync. Use the refresh and settings buttons on the block, or refresh all blocks from the editor context menu.
+- Use **Today** or **This week** for a rolling dashboard. New blocks in the active note refresh after a successful task sync. Use the refresh and settings buttons on each block.
+- Choose **Refresh all blocks** from the editor context menu or command palette to update the current note, including legacy blocks. If a query fails, its block stays unchanged while the others refresh.
 - For a project, choose **All open tasks (any date)** and pick a list. This includes undated tasks. To review completed work, select a date or range and turn on **Include completed tasks**.
 - Expand **Tags and keywords** to search and select tags. Tasks must match any selected tag as well as the date, list and title filters. Type a keyword in **Keyword** to match titles containing that text.
 - Drag tasks from the sidebar or select and drag whole Markdown task lines in the editor. Manually added tasks stay when filters change. Moving a local checkbox does not create a remote task.
