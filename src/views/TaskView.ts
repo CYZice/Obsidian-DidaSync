@@ -1106,6 +1106,15 @@ export class TaskView extends ItemView {
         return TASK_VIEW_TYPE;
     }
 
+    onPaneMenu(menu: Menu, source: string) {
+        super.onPaneMenu(menu, source);
+        if (this.leaf.getRoot() !== this.app.workspace.rootSplit) {
+            menu.addItem(item => item.setIcon("panel-top-open")
+                .setTitle(this.t("cmd.openTaskViewMain"))
+                .onClick(() => this.plugin.openTaskViewWithCache("main")));
+        }
+    }
+
     getDisplayText() {
         return this.t("taskView.headerTitle");
     }
@@ -2119,7 +2128,13 @@ export class TaskView extends ItemView {
             container.empty();
             const header = container.createDiv("dida-task-header");
             const headerTitle = header.createEl("h3");
-            setTextWithIcon(headerTitle, this.t("taskView.headerTitle"), "circle-check-big");
+            const inMain = this.leaf.getRoot() === this.app.workspace.rootSplit;
+            const titleKey = !inMain ? "taskView.headerTitle"
+                : this.isPomodoroVisible ? "taskView.focusTitle"
+                : this.viewMode === "note" ? "taskView.notesTitle"
+                : this.viewMode === "timeblock" ? "settings.views.viewMode.timeblock"
+                : "settings.views.viewMode.task";
+            setTextWithIcon(headerTitle, this.t(titleKey), "circle-check-big");
             const headerControls = header.createDiv("dida-task-header-controls");
 
             // View toggle button
@@ -4190,10 +4205,10 @@ export class TaskView extends ItemView {
                         await this.plugin.saveSettings();
                         if (this.plugin.settings.accessToken && t.didaId) this.plugin.syncTaskToDidaListInBackground(t);
                         if (t.didaId) {
-                            const leaves = this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE);
-                            if (leaves.length > 0 && (leaves[0].view as any).updateNativeTaskTitle) {
-                                try { await (leaves[0].view as any).updateNativeTaskTitle(t, oldTitle, newTitle); } catch (e) { }
-                            }
+                            await this.updateNativeTaskTitle(t, oldTitle, newTitle);
+                        }
+                        for (const leaf of this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE)) {
+                            if (leaf.view instanceof TaskView && leaf.view !== this) leaf.view.renderTaskList();
                         }
                     }
                 } else if (!newTitle) {

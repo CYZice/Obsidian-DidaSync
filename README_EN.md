@@ -58,7 +58,7 @@ A task sync plugin for Obsidian that brings your Dida365 or TickTick tasks into 
 | Capability | Description |
 |---------|-------------|
 | 🔄 **Two-way Sync And Native Task Flow** | Sync task status, content, and details between Obsidian and Dida365 / TickTick, and create or update tasks from native `- [ ]` syntax. |
-| 🗓️ **Multi-view Task Management** | Use sidebar, time block, timeline, and Pomodoro views for planning, execution, and review. |
+| 🗓️ **Multi-view Task Management** | Use the sidebar or run **DidaSync: Open task view in main workspace** for a wider view of your tasks, time blocks, calendar, and Pomodoro timer. |
 | 🌲 **Task Structure Management** | Organize tasks with nested subtasks, drag reordering, drag-to-parent nesting, and cross-project moves. |
 | ✅ **Completed Task Review** | View completed tasks by time range to support reviews, reporting, and summaries. |
 | 📝 **Note Integration** | Drag tasks into Markdown or choose **Insert to-do block** in the editor context menu to filter tasks by date, list, tag, or title. [How it works](./docs/USER_GUIDE_EN.md#write-tasks-to-notes) |

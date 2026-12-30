@@ -10,6 +10,8 @@ Enable automatic sync under **Settings → DidaSync → Sync** for daily use.
 
 ## Manage tasks
 
+For a wider calendar or schedule, choose **Open task view in main workspace** from the sidebar tab menu or command palette. Running it again focuses the existing tab. The sidebar stays available.
+
 The sidebar lets you create, edit, complete, reorder, and move tasks between projects. Drag a task under another task to make it a subtask. Dates, reminders, priorities, and repeat rules are synchronized in both directions.
 
 ## Native Obsidian tasks

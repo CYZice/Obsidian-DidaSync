@@ -193,6 +193,12 @@ export default class DidaSyncPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: 'open-dida-task-view-main',
+            name: this.t('cmd.openTaskViewMain'),
+            callback: () => this.openTaskViewWithCache("main")
+        });
+
+        this.addCommand({
             id: 'sync-dida-tasks',
             name: this.t('cmd.syncTasks'),
             callback: () => {
@@ -2359,30 +2365,21 @@ export default class DidaSyncPlugin extends Plugin {
     }
 
     // View Management
-    async openTaskViewWithCache() {
+    async openTaskViewWithCache(target: "sidebar" | "main" = "sidebar") {
         const workspace = this.app.workspace;
-        const cachedLeafAvailable = this._cachedTaskLeaf && workspace.getLeavesOfType(TASK_VIEW_TYPE).includes(this._cachedTaskLeaf);
-        if (cachedLeafAvailable && this._cachedTaskLeaf) {
-            workspace.revealLeaf(this._cachedTaskLeaf);
-        } else {
-            let leaf = null;
-            const leaves = workspace.getLeavesOfType(TASK_VIEW_TYPE);
-            if (leaves.length > 0) {
-                leaf = leaves[0];
-            } else {
-                leaf = workspace.getRightLeaf(false);
-                if (leaf) {
-                    await leaf.setViewState({ type: TASK_VIEW_TYPE, active: true });
-                }
-            }
-            if (leaf) {
-                this._cachedTaskLeaf = leaf;
-                workspace.revealLeaf(leaf);
-                this.registerEvent(leaf.on("close", () => {
-                    if (this._cachedTaskLeaf === leaf) this._cachedTaskLeaf = null;
-                }));
-            }
+        const leaves = workspace.getLeavesOfType(TASK_VIEW_TYPE);
+        const main = target === "main";
+        let leaf = leaves.find(item => main
+            ? item.getRoot() === workspace.rootSplit
+            : item.getRoot() === workspace.rightSplit || item.getRoot() === workspace.leftSplit);
+        if (!leaf) {
+            const next = main ? workspace.getLeaf("tab") : workspace.getRightLeaf(false);
+            if (!next) return;
+            await next.setViewState({ type: TASK_VIEW_TYPE, active: true });
+            leaf = next;
         }
+        this._cachedTaskLeaf = leaf;
+        await workspace.revealLeaf(leaf);
         await this.requestRecoverySync({ requireAutoSync: false });
     }
 
@@ -2574,13 +2571,7 @@ export default class DidaSyncPlugin extends Plugin {
             this.refreshTaskView();
             if (task.didaId) {
                 setTimeout(() => {
-                    const leaves = this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE);
-                    if (leaves.length > 0) {
-                        const view = leaves[0].view as TaskView;
-                        if (view && (view as any).updateNativeTaskStatus) {
-                            (view as any).updateNativeTaskStatus(task, task.status === 2).catch(() => { });
-                        }
-                    }
+                    this.getTaskViewSafely()?.updateNativeTaskStatus(task, task.status === 2).catch(() => { });
                 }, 500);
             }
         }
@@ -3548,7 +3539,10 @@ export default class DidaSyncPlugin extends Plugin {
     }
 
     showTaskDetailsInView(task: DidaTask, retried = false) {
-        const el = document.querySelector(`[data-task-id="${task.id}"]`) as HTMLElement | null;
+        const view = this.getTaskViewSafely();
+        const selector = `[data-task-id="${task.id}"]`;
+        const el = view?.containerEl.querySelector<HTMLElement>(selector)
+            ?? document.querySelector<HTMLElement>(`.dida-timeline-task-item${selector}`);
         if (!el) {
             if (retried) return;
             this.refreshTaskView();
@@ -3565,27 +3559,20 @@ export default class DidaSyncPlugin extends Plugin {
             this.scrollToTaskItem(el);
             return;
         }
-        const view = this.getTaskViewSafely();
         if (view && view.toggleTaskDetails) view.toggleTaskDetails(el, task);
         this.scrollToTaskItem(el);
     }
 
     getTaskViewSafely(): TaskView | null {
-        try {
-            const leaves = this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE);
-            if (leaves.length > 0) {
-                const view = leaves[0].view as TaskView;
-                if (view && typeof (view as any).toggleTaskDetails === "function") return view;
-            }
-            const cachedLeafAvailable = this._cachedTaskLeaf && this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE).includes(this._cachedTaskLeaf);
-            if (cachedLeafAvailable && this._cachedTaskLeaf) {
-                const view = this._cachedTaskLeaf.view as TaskView;
-                if (view && typeof (view as any).toggleTaskDetails === "function") return view;
-            }
-            return null;
-        } catch (e) {
-            return null;
+        const workspace = this.app.workspace;
+        const active = workspace.getActiveViewOfType(TaskView);
+        if (active) return active;
+        const leaves = workspace.getLeavesOfType(TASK_VIEW_TYPE);
+        if (leaves.includes(this._cachedTaskLeaf) && this._cachedTaskLeaf.view instanceof TaskView) {
+            return this._cachedTaskLeaf.view;
         }
+        for (const leaf of leaves) if (leaf.view instanceof TaskView) return leaf.view;
+        return null;
     }
 
     getTimelineModalSafely(): any | null {
@@ -3671,21 +3658,10 @@ export default class DidaSyncPlugin extends Plugin {
                 else task.content = content;
                 task.updatedAt = new Date().toISOString();
                 await this.saveSettings();
-                if (titleChanged && task.didaId) {
-                    const leaves = this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE);
-                    if (leaves.length > 0) {
-                        const view = leaves[0].view as any;
-                        if (view.updateNativeTaskTitle) await view.updateNativeTaskTitle(task, oldTitle, trimmed);
-                    }
-                }
-                if (dateChanged && task.didaId) {
-                    const leaves = this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE);
-                    if (leaves.length > 0) {
-                        const view = leaves[0].view as any;
-                        if (view.updateNativeTaskDueDate) await view.updateNativeTaskDueDate(task, oldDueDate, due);
-                    }
-                }
                 if (task.didaId) {
+                    const view = this.getTaskViewSafely();
+                    if (titleChanged) await view?.updateNativeTaskTitle(task, oldTitle, trimmed);
+                    if (dateChanged) await view?.updateNativeTaskDueDate(task, oldDueDate, due);
                     this.syncTaskToDidaListInBackground(task);
                 }
             } else {

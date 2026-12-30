@@ -158,6 +158,10 @@
     overflow-y: auto;
 }
 
+.mod-root .view-content.dida-task-view {
+    padding: 16px;
+}
+
 .dida-task-view.dida-calendar-grid-layout {
     display: flex;
     flex-direction: column;

@@ -17,6 +17,7 @@ export type MessageParams = Record<string, string | number | null | undefined>;
 const en = {
     // ---------------------------------------------------------------- commands
     "cmd.openTaskView": "Open DidaSync",
+    "cmd.openTaskViewMain": "Open task view in main workspace",
     "cmd.syncTasks": "Sync tasks now",
     "cmd.createTaskInProject": "Create task in project",
     "cmd.showTimeline": "Show timeline calendar",
@@ -418,6 +419,8 @@ const en = {
 
     // -------------------------------------------------------- task sidebar
     "taskView.headerTitle": "TickTick",
+    "taskView.focusTitle": "Pomodoro",
+    "taskView.notesTitle": "Notes",
     "taskView.pomodoroTrend": "Focus trend",
     "taskView.period.week": "This week",
     "taskView.period.month": "This month",
@@ -933,6 +936,7 @@ export type MessageKey = keyof typeof en;
 
 const zh: Record<MessageKey, string> = {
     "cmd.openTaskView": "打开滴答清单",
+    "cmd.openTaskViewMain": "在主工作区打开任务视图",
     "cmd.syncTasks": "手动双向同步",
     "cmd.createTaskInProject": "在项目中创建任务",
     "cmd.showTimeline": "显示时间线日历视图",
@@ -1316,6 +1320,8 @@ const zh: Record<MessageKey, string> = {
     "completed.originalPlan": "原计划 {time}",
 
     "taskView.headerTitle": "滴答清单",
+    "taskView.focusTitle": "番茄钟",
+    "taskView.notesTitle": "滴答笔记",
     "taskView.pomodoroTrend": "专注趋势",
     "taskView.period.week": "本周",
     "taskView.period.month": "本月",
