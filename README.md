@@ -105,12 +105,11 @@ You can drag tasks from the sidebar task list directly into any Obsidian editor:
 
 Click the link icon to edit the title, description, dates, priority, or list. Ctrl-click (Cmd-click on macOS) to show the task in the sidebar. With native task sync enabled, editing the title, dates, or priority in one note updates other notes linked to the same task.
 
-### View completed tasks
+### Search and filter tasks
 
-1. Open the filter menu in the search box at the top of the sidebar task list.
-2. Click `Completed tasks`.
-3. Select the start date and end date.
-4. Click `Query` to fetch completed tasks in that range.
+Use the calendar inside the search field to choose a date filter, then type a keyword. Select the date chip to change it or its × to remove the date without clearing your search.
+
+The circle beside the search field switches to completed tasks. Select the date chip to review the last 7, 30, or 90 days.
 
 ## OAuth Troubleshooting
 

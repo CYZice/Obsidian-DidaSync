@@ -44,6 +44,54 @@ export interface TimeGridTaskLike {
     isAllDay?: boolean;
 }
 
+export interface GridSlot<T> {
+    tasks: T[];
+    start: number;
+    end: number;
+    column: number;
+    columns: number;
+}
+
+/** Positions are minutes from the first grid hour. Minimum readable height is visual only. */
+export function layoutDay<T extends TimeGridTaskLike>(tasks: T[], startHour: number, capacity: number, minMinutes: number) {
+    const slots: GridSlot<T>[] = [];
+    for (const task of tasks) {
+        const from = new Date(task.startDate || task.dueDate!);
+        const to = new Date(task.dueDate || task.startDate!);
+        const duration = Math.max(0, (to.getTime() - from.getTime()) / 60000);
+        if (!Number.isFinite(duration)) continue;
+        const start = ((from.getHours() - startHour) * 60 + from.getMinutes() + 1440) % 1440;
+        slots.push({ tasks: [task], start, end: Math.max(start + minMinutes, Math.min(1440, start + duration)), column: 0, columns: 1 });
+    }
+    slots.sort((a, b) => a.start - b.start || b.end - a.end);
+    const output: GridSlot<T>[] = [];
+    const lanes: GridSlot<T>[] = [];
+    let first = 0;
+    let clusterEnd = 0;
+    const finish = () => {
+        for (let i = first; i < output.length; i++) output[i].columns = lanes.length;
+        first = output.length;
+        lanes.length = 0;
+    };
+    for (const slot of slots) {
+        if (slot.start >= clusterEnd) finish();
+        clusterEnd = Math.max(clusterEnd, slot.end);
+        const free = lanes.findIndex(lane => lane.end <= slot.start);
+        slot.column = free < 0 ? lanes.length : free;
+        if (slot.column >= capacity) {
+            // Fold only simultaneous tasks in the last visible lane.
+            const group = lanes[capacity - 1];
+            group.tasks.push(slot.tasks[0]);
+            group.end = Math.max(group.end, slot.end);
+        } else {
+            lanes[slot.column] = slot;
+            output.push(slot);
+        }
+    }
+    finish();
+    return output;
+}
+
 export function getTimeGridRange(gridDate: Date, startHour: number): { start: Date; end: Date } {
     const start = new Date(gridDate);
     start.setHours(startHour, 0, 0, 0);

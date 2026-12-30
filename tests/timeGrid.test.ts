@@ -1,4 +1,4 @@
-import { clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, roundDateUpToStep, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from "../src/timeGrid";
+import { layoutDay, clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, roundDateUpToStep, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from "../src/timeGrid";
 
 function assertEqual(actual: unknown, expected: unknown, message: string) {
     if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
@@ -59,5 +59,19 @@ const yearEndRange = getTimeGridRange(new Date(2026, 11, 31), 6);
 assertEqual(yearEndRange.end.getFullYear(), 2027, "grid range crosses year boundary");
 assertEqual(yearEndRange.end.getMonth(), 0, "year boundary month");
 assertEqual(yearEndRange.end.getDate(), 1, "year boundary date");
+
+const at = (hour: number, minute = 0) => new Date(2026, 5, 23, hour, minute).toISOString();
+const meeting = { startDate: at(9), dueDate: at(10) };
+const deadline = { dueDate: at(10) };
+const compact = layoutDay([meeting, meeting, meeting, deadline], 8, 2, 24);
+assertEqual(compact.length, 3, "overlaps fit visible lanes");
+assertEqual(compact[0].columns, 2, "two columns for concurrent tasks");
+assertEqual(compact[1].tasks.length, 2, "overflow stays accessible in last column");
+assertEqual(compact[2].columns, 1, "adjacent deadline uses full width");
+assertEqual(compact[2].start, 120, "due-only task positioned by deadline");
+assertEqual(compact[2].end, 144, "minimum visual duration");
+assertEqual(layoutDay([deadline, { dueDate: at(10, 15) }], 8, 1, 24)[0].tasks.length, 2, "short blocks do not cover each other");
+assertEqual(layoutDay([{ startDate: at(23), dueDate: at(25) }], 0, 2, 24)[0].end, 1440, "clip overnight interval");
+assertEqual(layoutDay([{ startDate: at(1), dueDate: at(1) }], 8, 2, 24)[0].start, 1020, "next-day instant");
 
 console.log("timeGrid tests passed");

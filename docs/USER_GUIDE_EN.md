@@ -10,6 +10,8 @@ Enable automatic sync under **Settings → DidaSync → Sync** for daily use.
 
 ## Manage tasks
 
+Select the calendar inside the search field to filter by date. Type a keyword to narrow the results. Select the date chip to change it or its × to remove it. The × beside your text clears only the keyword. Use the circle outside the search field to view completed tasks from the last 7, 30, or 90 days.
+
 For a wider calendar or schedule, choose **Open task view in main workspace** from the sidebar tab menu or command palette. Running it again focuses the existing tab. The sidebar stays available.
 
 The sidebar lets you create, edit, complete, reorder, and move tasks between projects. Drag a task under another task to make it a subtask. Dates, reminders, priorities, and repeat rules are synchronized in both directions.
@@ -56,7 +58,11 @@ Turn on **Sync note titles and filenames** to name each file after the Dida titl
 
 ## Calendar, time blocks, and Pomodoro
 
-Use the view controls at the top of the sidebar to switch between the task list, time-block schedule, timeline calendar, and Pomodoro focus mode. Calendar views can include completed tasks for review.
+Use the view controls in the sidebar or main workspace to switch between the task list, time-block schedule, timeline calendar, and Pomodoro focus mode. Calendar views can include completed tasks for review.
+
+In day view, **All-day** shows up to two rows of tasks with a date but no specific time. Expand to see the rest. Select the clock to set a time or drag a task onto the grid on desktop to reserve an hour.
+
+Select an all-day task or a time block to edit it in the current pane. Drag a block to move it or drag its top or bottom edge to resize it. Overlapping tasks appear side by side. Select **+N** to see tasks grouped together when space is tight. Tasks with only a deadline appear at their due time. Select **Today** to jump to the current time.
 
 ## MCP / AI integration
 
