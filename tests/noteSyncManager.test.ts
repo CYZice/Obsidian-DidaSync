@@ -41,6 +41,7 @@ function makeApp() {
         vault: {
             getAbstractFileByPath: (path: string) => abstractFiles.get(path) || null,
             getAllLoadedFiles: () => Array.from(abstractFiles.values()),
+            getFiles: () => Array.from(abstractFiles.values()).filter(file => file instanceof MockTFile),
             getMarkdownFiles: () => Array.from(abstractFiles.values()).filter((file) => file instanceof MockTFile),
             createFolder: async (path: string) => abstractFiles.set(path, { path, children: [] }),
             create: async (path: string, content: string) => {
@@ -470,7 +471,15 @@ async function run() {
     }, trackerRuntime.plugin);
     await withDraft.scan();
     assert.equal(withDraft.list().length, 0);
+    const board = await trackerEnv.app.vault.create("Plan.canvas", JSON.stringify({
+        nodes: [{ id: "card", type: "text", text: draft }], edges: []
+    }));
+    board.extension = "canvas";
     await tracker.scan();
+    assert.equal(tracker.list().length, 0, "the last reference is on a board");
+    await trackerEnv.app.vault.modify(board, JSON.stringify({ nodes: [], edges: [] }));
+    await tracker.scan();
+    assert.equal(tracker.list()[0].path, "Plan.canvas");
     await tracker.detach(tracker.list()[0]);
     assert.equal(tracker.list().length, 0);
     assert.equal(trackerRuntime.plugin.settings.detachedSyncEntities.includes("task:remote-task"), true);

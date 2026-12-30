@@ -1,3 +1,4 @@
+import { cardTexts, updateCards } from "../editor/CanvasTasks";
 import DidaSyncPlugin from "../main";
 import type { TFile } from "obsidian";
 import { formatTaskLine, parseTaskLine, TaskLineMetadata } from "../taskLineFormat";
@@ -25,6 +26,8 @@ export interface NativeTask {
     repeatFlag: string | null;
 }
 
+type ReferenceUpdates = ReadonlyMap<string, number | null | TaskLineMetadata>;
+
 export class NativeTaskSyncManager {
     private snapshots = new WeakMap<TFile, LinkCounts>();
     readonly links: TaskLinkIndex;
@@ -42,7 +45,8 @@ export class NativeTaskSyncManager {
     private linkedCounts(file: TFile, content: string) {
         const counts: LinkCounts = new Map();
         if (!content.includes("obsidian://dida-task?")) return counts;
-        for (const row of this.detectNativeTasks(content, file.path)) {
+        const texts = file.extension === "canvas" ? cardTexts(content) : [content];
+        for (const row of texts.flatMap(text => this.detectNativeTasks(text, file.path))) {
             if (!row.didaId) continue;
             const entry = counts.get(row.didaId) || { rows: [], checked: 0 };
             entry.rows.push(row);
@@ -59,7 +63,7 @@ export class NativeTaskSyncManager {
     async seed(file: TFile) {
         // file-open can arrive while the source editor still contains an empty document.
         const before = this.snapshots.get(file);
-        const editor = this.plugin.taskNoteSyncManager.editorFor(file);
+        const editor = file.extension === "md" ? this.plugin.taskNoteSyncManager.editorFor(file) : undefined;
         const content = editor?.getValue() || await this.plugin.app.vault.cachedRead(file);
         if (before === this.snapshots.get(file)) this.remember(file, content);
     }
@@ -135,47 +139,75 @@ export class NativeTaskSyncManager {
         return this.project(updates);
     }
 
-    private project(updates: ReadonlyMap<string, number | null | TaskLineMetadata>) {
+    private project(updates: ReferenceUpdates) {
         if (!updates.size) return Promise.resolve(0);
         const run = () => this.writeReferences(updates);
         this.writes = this.writes.then(run, run);
         return this.writes;
     }
 
-    private async writeReferences(updates: ReadonlyMap<string, number | null | TaskLineMetadata>) {
+    unlink(id: string) {
+        return this.project(new Map([[id, { didaId: null }]]));
+    }
+
+    private transformReferences(content: string, file: TFile, updates: ReferenceUpdates) {
+        const lines = content.split("\n");
+        const changes = [];
+        for (const row of this.detectNativeTasks(content, file.path)) {
+            if (!row.didaId) continue;
+            const update = updates.get(row.didaId);
+            if (update === undefined) continue;
+            const checkbox = typeof update === "number";
+            if (checkbox && (this.pending.has(row.didaId) || row.isCompleted === (update === 2))) continue;
+            const line = lines[row.lineNumber];
+            const start = checkbox ? line.indexOf("[") + 1 : 0;
+            const end = checkbox ? start + 1 : line.replace(/\r$/, "").length;
+            let text: string;
+            if (checkbox) {
+                text = update === 2 ? "x" : " ";
+            } else if (update?.didaId === null) {
+                text = line.slice(0, end).replace(/[ \t]*\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+\)/, "");
+            } else {
+                const metadata = update ? { ...update } : { didaId: null, disconnected: true };
+                if (!line.includes("^[")) delete metadata.projectName;
+                text = formatTaskLine(line.slice(0, end), metadata, this.plugin.t("common.untitledTask"));
+            }
+            if (text === line.slice(start, end)) continue;
+            lines[row.lineNumber] = line.slice(0, start) + text + line.slice(end);
+            changes.push({ from: { line: row.lineNumber, ch: start }, to: { line: row.lineNumber, ch: end }, text });
+        }
+        return { changes, updated: lines.join("\n") };
+    }
+
+    private async writeReferences(updates: ReferenceUpdates) {
         const { vault } = this.plugin.app;
         const editorFor = (file: TFile) => this.plugin.taskNoteSyncManager.editorFor(file);
         let count = 0;
         for (const file of await this.links.find(new Set(updates.keys()))) {
             try {
+                if (file.extension === "canvas") {
+                    const changed = await updateCards(this.plugin.app, file,
+                        text => this.transformReferences(text, file, updates).updated,
+                        content => this.remember(file, content));
+                    if (changed) {
+                        // Live boards save asynchronously. Ignore our checkbox changes,
+                        // but keep observing unrelated edits made before Canvas saves.
+                        const snapshot = this.snapshots.get(file);
+                        for (const [id, row] of snapshot || []) {
+                            const status = updates.get(id);
+                            if (typeof status === "number" && !this.pending.has(id)) {
+                                row.checked = status === 2 ? row.rows.length : 0;
+                            }
+                        }
+                        count++;
+                    }
+                    continue;
+                }
                 const source = editorFor(file);
                 const content = source?.getValue() ?? await vault.cachedRead(file);
                 if (!content.includes("obsidian://dida-task?")) continue;
-                const lines = content.split("\n");
-                const changes = [];
-                for (const row of this.detectNativeTasks(content, file.path)) {
-                    if (!row.didaId) continue;
-                    const update = updates.get(row.didaId);
-                    if (update === undefined) continue;
-                    const checkbox = typeof update === "number";
-                    if (checkbox && (this.pending.has(row.didaId) || row.isCompleted === (update === 2))) continue;
-                    const line = lines[row.lineNumber];
-                    const start = checkbox ? line.indexOf("[") + 1 : 0;
-                    const end = checkbox ? start + 1 : line.replace(/\r$/, "").length;
-                    let text: string;
-                    if (checkbox) {
-                        text = update === 2 ? "x" : " ";
-                    } else {
-                        const metadata = update ? { ...update } : { didaId: null, disconnected: true };
-                        if (!line.includes("^[")) delete metadata.projectName;
-                        text = formatTaskLine(line.slice(0, end), metadata, this.plugin.t("common.untitledTask"));
-                    }
-                    if (text === line.slice(start, end)) continue;
-                    lines[row.lineNumber] = line.slice(0, start) + text + line.slice(end);
-                    changes.push({ from: { line: row.lineNumber, ch: start }, to: { line: row.lineNumber, ch: end }, text });
-                }
+                const { changes, updated } = this.transformReferences(content, file, updates);
                 if (!changes.length) continue;
-                const updated = lines.join("\n");
                 const editor = editorFor(file);
                 if (editor) {
                     if (editor.getValue() !== content) continue;

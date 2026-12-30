@@ -24,6 +24,12 @@ Click **🔗Dida** in a todo block to edit the title, description, date, priorit
 
 When **Create subtasks from indentation** is enabled, indented checkboxes become subtasks of the nearest preceding checkbox with less indentation and inherit the parent's project. Sync or link each parent before creating its children; if the parent has no Dida link yet, or the child explicitly names a different project, DidaSync stops instead of creating an inconsistent task.
 
+## Link tasks in Canvas
+
+With native task sync enabled, edit a Canvas text card, type `- [ ] Draft report` and click the plus to create or link a task. After the board saves, checking or reopening a task updates notes and cards with the same ID. Use task details to change the title, date or priority. References in the task view open the board.
+
+Keep only one view of the board open when editing. If creation succeeds but the link cannot be written, link the existing task instead of creating another.
+
 ## Write tasks to notes
 
 Open a note and choose **Insert to-do block** from the editor context menu, the list-plus ribbon button, or the command palette. Choose dates and lists to insert native Markdown checkboxes.

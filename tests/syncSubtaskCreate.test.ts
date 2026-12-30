@@ -330,7 +330,7 @@ async function run() {
         taskNoteSyncManager: { editorFor() { return undefined; } },
         app: {
             vault: {
-                getMarkdownFiles() { return [{ path: "Daily.md", stat: { mtime: 1 } }]; },
+                getFiles() { return [{ path: "Daily.md", extension: "md", stat: { mtime: 1 } }]; },
                 async cachedRead() { return deletedMarkdown; },
                 async process(_file: any, update: (content: string) => string) { return deletedMarkdown = update(deletedMarkdown); }
             }
@@ -426,7 +426,7 @@ async function run() {
         },
         app: {
             vault: {
-                getMarkdownFiles() { return []; }
+                getFiles() { return []; }
             },
             workspace: {
                 getLeavesOfType() { return []; }

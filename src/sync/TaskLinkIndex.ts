@@ -1,3 +1,4 @@
+import { cardTexts, openBoards } from "../editor/CanvasTasks";
 import type { App, TFile } from "obsidian";
 import { splitTaskLinks } from "../taskNoteBlock";
 
@@ -22,7 +23,7 @@ export class TaskLinkIndex {
     constructor(private app: App, private getHeader: () => string) {}
 
     invalidate(file: TFile) {
-        if (file.extension === "md") this.dirty.add(file);
+        if (file.extension === "md" || file.extension === "canvas") this.dirty.add(file);
         else this.remove(file);
     }
 
@@ -42,7 +43,7 @@ export class TaskLinkIndex {
         const header = this.getHeader() || "";
         if (this.header !== header) {
             this.header = header;
-            for (const file of this.app.vault.getMarkdownFiles()) this.dirty.add(file);
+            for (const file of this.app.vault.getFiles()) this.invalidate(file);
         }
         for (const file of this.dirty) {
             const mtime = file.stat?.mtime;
@@ -53,10 +54,17 @@ export class TaskLinkIndex {
                 this.dirty.add(file);
                 continue;
             }
+            let cards: string[] | undefined;
+            if (file.extension === "canvas" && content.includes("obsidian://dida-task?")) {
+                try { cards = cardTexts(content); }
+                catch { continue; } // Keep the last known links during incomplete saves.
+            }
             this.remove(file);
             const note = content.startsWith("---") && content.includes("didaNoteId");
             if (!note && !content.includes("obsidian://dida-task?")) continue;
-            const { manualContent, generated } = splitTaskLinks(content, header);
+            const { manualContent, generated } = cards
+                ? { manualContent: cards.join("\n"), generated: new Set<string>() }
+                : splitTaskLinks(content, header);
             const manual = linkedIds(manualContent);
             this.files.set(file, { manual, generated, note });
             for (const id of [...manual, ...generated]) {
@@ -85,6 +93,9 @@ export class TaskLinkIndex {
             const links = linkedIds(view.editor.getValue());
             if ([...links].some(id => ids.has(id))) result.add(view.file);
             else result.delete(view.file);
+        }
+        for (const { file, texts } of openBoards(this.app)) {
+            if (texts.some(text => [...linkedIds(text)].some(id => ids.has(id)))) result.add(file);
         }
         return [...result];
     }

@@ -165,7 +165,7 @@ async function run() {
         taskNoteSyncManager: { editorFor() { return undefined; } },
     });
     Object.assign(manager.plugin.app, { vault: {
-            getMarkdownFiles: () => { scans++; return notes; },
+            getFiles: () => { scans++; return notes; },
             cachedRead: async (f: typeof notes[number]) => { reads++; return texts.get(f); },
             process: async (f: typeof notes[number], update: (value: string) => string) => {
                 const value = update(texts.get(f)!);

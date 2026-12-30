@@ -1,3 +1,4 @@
+import { openBoards } from "../editor/CanvasTasks";
 import { App, normalizePath, TFile } from "obsidian";
 import { parseNoteDocument, renderNoteDocument } from "../noteDocument";
 import { indexNoteFile, NoteFileIndex, notePathStem, readNoteFileIndex } from "./NoteFileIndex";
@@ -35,6 +36,9 @@ export class LocalDeletionTracker {
             if (view.file && view.getMode?.() === "source") {
                 for (const id of linkedIds(view.editor.getValue())) protectedLinks.add(id);
             }
+        }
+        for (const { texts } of openBoards(this.app)) {
+            for (const text of texts) for (const id of linkedIds(text)) protectedLinks.add(id);
         }
         for (const [file, { manual, generated, note }] of await index.entries()) {
             if (note) indexNoteFile(noteFiles, file, await this.app.vault.cachedRead(file));
@@ -105,7 +109,7 @@ export class LocalDeletionTracker {
         for (const task of this.host.settings.tasks || []) {
             if (!task.didaId || !task.hasLink || !task.linkPath) continue;
             const key = `task:${task.didaId}`;
-            if (detached.has(key) || currentLinkIndex[task.didaId] || protectedLinks.has(task.didaId)) continue;
+            if (detected.has(key) || detached.has(key) || currentLinkIndex[task.didaId] || protectedLinks.has(task.didaId)) continue;
             const path = normalizePath(task.linkPath);
             const file = this.app.vault.getAbstractFileByPath(path);
             let reason: SyncDeletionCandidate["reason"] | null = null;
