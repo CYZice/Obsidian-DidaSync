@@ -5192,44 +5192,6 @@ export class TaskView extends ItemView {
         }
     }
 
-    async updateNativeTaskStatus(task: DidaTask, completed: boolean) {
-        try {
-            this.plugin._isUpdatingNativeTaskStatus = true;
-            for (const file of this.app.vault.getMarkdownFiles()) {
-                try {
-                    const lines = (await this.app.vault.read(file)).split("\n");
-                    let updated = false;
-                    for (let i = 0; i < lines.length; i++) {
-                        const line = lines[i];
-                        const parsed = parseTaskLine(line);
-                        if (parsed && parsed.didaId === task.didaId) {
-                            lines[i] = formatTaskLine(line, { checkbox: completed ? "x" : " " }, this.t("common.untitledTask"));
-                            updated = updated || lines[i] !== line;
-                            continue;
-                        }
-                        if (line.includes(`[🔗Dida](obsidian://dida-task?didaId=${task.didaId})`)) {
-                            const indentMatch = line.match(/^(\s*)/);
-                            const taskMatch = line.match(/^(\s*)-\s*\[[ x]\]\s*(.*)/);
-                            if (taskMatch) {
-                                const indent = indentMatch ? indentMatch[1] : "";
-                                const rest = taskMatch[2];
-                                const newLine = completed ? `${indent}- [x] ${rest}` : `${indent}- [ ] ${rest}`;
-                                lines[i] = newLine;
-                                updated = true;
-                            }
-                        }
-                    }
-                    if (updated) {
-                        await this.app.vault.modify(file, lines.join("\n"));
-                    }
-                } catch (e) { }
-            }
-        } catch (e) { }
-        finally {
-            this.plugin._isUpdatingNativeTaskStatus = false;
-        }
-    }
-
     async updateSubtask(taskIndex: number, itemIndex: number, item: any) {
         const task = this.plugin.settings.tasks[taskIndex];
         if (task && task.items) {

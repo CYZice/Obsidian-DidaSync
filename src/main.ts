@@ -99,10 +99,7 @@ export default class DidaSyncPlugin extends Plugin {
     _lastRecoverySyncAt: number = 0;
     _autoSyncDeferredSince: number | null = null;
     private noteRenameSyncTimer: number | null = null;
-    _nativeTaskSyncTimeouts: Map<string, number> | null = null;
     _isUpdatingNativeTaskStatus: boolean = false;
-    _taskStatusChangeTimeout: number | null = null;
-    _lastErrorTime: number | null = null;
     _projectCreationPromises: Map<string, Promise<any>> | null = null;
     dateChangeDebounceTimer: number | null = null;
     isReverseUpdating: boolean = false;
@@ -308,11 +305,7 @@ export default class DidaSyncPlugin extends Plugin {
             }
         } catch (e) { }
         this._cachedTaskLeaf = null;
-        if (this._taskStatusChangeTimeout) {
-            clearTimeout(this._taskStatusChangeTimeout);
-            this._taskStatusChangeTimeout = null;
-        }
-        this._lastErrorTime = null;
+        this.nativeTaskSyncManager?.dispose();
         const menus = document.querySelectorAll(".task-action-menu-inline");
         menus.forEach(m => m.remove());
     }
@@ -1701,6 +1694,7 @@ export default class DidaSyncPlugin extends Plugin {
         await this.saveSettings();
         this.emitTaskUncompletedEvent(restoredTask);
         this.refreshTaskView();
+        await this.nativeTaskSyncManager.projectStatuses(new Map([[task.didaId, 0]]));
         new Notice(this.t("notice.taskRestored"));
         return restoredTask;
     }
@@ -2129,68 +2123,13 @@ export default class DidaSyncPlugin extends Plugin {
             }).catch(error => console.warn("DidaSync could not read the renamed note", error));
         }));
 
-        this.registerEvent(this.app.vault.on("modify", async (file) => {
-            if (!this._isUpdatingNativeTaskStatus && this.settings.enableNativeTaskSync && file.extension === "md") {
-                const path = file.path;
-                if (!this._nativeTaskSyncTimeouts) this._nativeTaskSyncTimeouts = new Map();
-                if (this._nativeTaskSyncTimeouts.has(path)) {
-                    clearTimeout(this._nativeTaskSyncTimeouts.get(path)!);
-                }
-                const timeoutId = window.setTimeout(async () => {
-                    this._nativeTaskSyncTimeouts!.delete(path);
-                    if (this._isUpdatingNativeTaskStatus) return;
-                    try {
-                        const content = await this.app.vault.read(file);
-                        const nativeTasks = this.nativeTaskSyncManager.detectNativeTasks(content, file.path);
-                        let changed = false;
-                        for (const nativeTask of nativeTasks) {
-                            if (nativeTask.hasLink && nativeTask.didaId) {
-                                const task = this.settings.tasks.find(t => t.didaId === nativeTask.didaId);
-                                if (task) {
-                                    const newStatus = nativeTask.isCompleted ? 2 : 0;
-                                    if (task.status !== newStatus) {
-                                        if (newStatus === 2 && RRuleParser.hasRepeatRule(task)) {
-                                            const idx = this.settings.tasks.findIndex(t => t.didaId === task.didaId);
-                                            if (idx !== -1) {
-                                                try {
-                                                    this._isUpdatingNativeTaskStatus = true;
-                                                    await this.toggleTask(idx);
-                                                    changed = true;
-                                                } catch (e) {
-                                                    await this.updateTaskStatusDirectly(task, newStatus);
-                                                    changed = true;
-                                                } finally {
-                                                    this._isUpdatingNativeTaskStatus = false;
-                                                }
-                                            }
-                                        } else {
-                                            await this.updateTaskStatusDirectly(task, newStatus);
-                                            changed = true;
-                                            if (this.settings.accessToken) {
-                                                setTimeout(async () => {
-                                                    try {
-                                                        await this.toggleTaskInDidaList(task);
-                                                    } catch (e) { }
-                                                }, 0);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (changed) {
-                            this.refreshTaskView();
-                        }
-                    } catch (e) {
-                        if (!this._lastErrorTime || Date.now() - this._lastErrorTime > 30000) {
-                            this._lastErrorTime = Date.now();
-                        }
-                    }
-                }, 2000);
-                this._nativeTaskSyncTimeouts.set(path, timeoutId);
-            }
+        this.registerEvent(this.app.vault.on("modify", async file => {
+            if (!(file instanceof TFile) || file.extension !== "md" || !this.settings.enableNativeTaskSync) return;
+            // Source edits are observed directly, before Obsidian saves the file.
+            if (this.taskNoteSyncManager.editorFor(file)) return;
+            const content = await this.app.vault.cachedRead(file);
+            this.nativeTaskSyncManager.observe(file, content);
         }));
-
         if (this.settings.accessToken) {
             setTimeout(async () => {
                 try {
@@ -2260,12 +2199,10 @@ export default class DidaSyncPlugin extends Plugin {
             this.refreshTaskView();
             return;
         }
-        if (candidate.entityKind === "note") {
-            await this.localDeletionTracker.scan();
-            if (!this.localDeletionTracker.list().some(item => item.id === candidateId)) {
-                this.refreshTaskView();
-                return;
-            }
+        await this.localDeletionTracker.scan();
+        if (!this.localDeletionTracker.list().some(item => item.id === candidateId)) {
+            this.refreshTaskView();
+            return;
         }
         await this.syncManager.deleteTaskInDidaList(candidate.remoteId, candidate.projectId || "inbox", false);
         if (candidate.entityKind === "note") await this.noteSyncManager.deleteLocalRecord(candidate.remoteId);
@@ -2539,6 +2476,8 @@ export default class DidaSyncPlugin extends Plugin {
 
             task.updatedAt = new Date().toISOString();
 
+            const changedLinks = new Map<string, number>();
+            if (task.didaId) changedLinks.set(task.didaId, task.status);
             if (task.status === 2) {
                 const parentKeys = new Set([task.id, task.didaId].filter(Boolean));
                 for (const sub of this.settings.tasks.filter(t => !!t.parentId && parentKeys.has(t.parentId))) {
@@ -2548,6 +2487,7 @@ export default class DidaSyncPlugin extends Plugin {
                         sub.completed = true;
                         sub.updatedAt = new Date().toISOString();
                         this.upsertCompletedTaskCache(sub);
+                        if (sub.didaId) changedLinks.set(sub.didaId, 2);
                         if (this.settings.accessToken && sub.didaId) {
                             setTimeout(() => {
                                 this.toggleTaskInDidaList(sub).catch(() => { });
@@ -2580,14 +2520,33 @@ export default class DidaSyncPlugin extends Plugin {
                 new Notice(this.t("notice.repeatCompleteOffline"));
             }
             this.refreshTaskView();
-            if (task.didaId) {
-                setTimeout(() => {
-                    this.getTaskViewSafely()?.updateNativeTaskStatus(task, task.status === 2).catch(() => { });
-                }, 500);
-            }
+            await this.nativeTaskSyncManager.projectStatuses(changedLinks);
         }
     }
 
+    async applyLinkedStatus(id: string, status: number) {
+        const task = this.settings.tasks.find(item => item.didaId === id);
+        if (!task) {
+            const completed = this.settings.completedTasks?.find(item => item.didaId === id);
+            if (completed && status === 0 && this.settings.accessToken) await this.restoreCompletedTask(completed);
+            return;
+        }
+        if (task.remoteDeleted || this.isNoteSyncTaskLike(task)) return;
+        if (task.status === status) {
+            await this.nativeTaskSyncManager.projectStatuses(new Map([[id, status]]));
+            return;
+        }
+        if (status === 2 && RRuleParser.hasRepeatRule(task)) {
+            await this.toggleTask(this.settings.tasks.indexOf(task));
+            return;
+        }
+        await this.updateTaskStatusDirectly(task, status);
+        this.refreshTaskView();
+        await Promise.all([
+            this.nativeTaskSyncManager.projectStatuses(new Map([[id, status]])),
+            this.syncTaskToDidaListInBackground(task)
+        ]);
+    }
     private emitLocalTaskStatusChange(task: DidaTask, wasCompleted: boolean) {
         if (this.isNoteSyncTaskLike(task) || wasCompleted === (task.status === 2)) return;
         if (wasCompleted) {
@@ -2679,9 +2638,28 @@ export default class DidaSyncPlugin extends Plugin {
         this.registerEvent(this.app.workspace.on("click", (evt) => {
             this.handleTaskLinkClick(evt as MouseEvent);
         }));
-        this.registerEvent(this.app.workspace.on("file-open", () => {
+        let openRefresh: number | undefined;
+        this.register(() => window.clearTimeout(openRefresh));
+        const opened = (file: TFile | null) => {
+            if (!file || file.extension !== "md") return;
+            if (this.settings.enableNativeTaskSync) {
+                void this.nativeTaskSyncManager.seed(file).catch(error => console.warn("DidaSync: reading task references failed", error));
+            }
+            if (this.app.workspace.getActiveFile() !== file || !this.settings.autoSync) return;
+            window.clearTimeout(openRefresh);
+            openRefresh = window.setTimeout(() => {
+                if (this.app.workspace.getActiveFile() === file) void this.taskNoteSyncManager.refreshActiveBlocks(true);
+            }, 180);
+        };
+        this.registerEvent(this.app.workspace.on("file-open", file => {
             this.setupDidaLinkHandler();
+            opened(file);
         }));
+        this.app.workspace.onLayoutReady(() => {
+            for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+                if (leaf.view instanceof MarkdownView) opened(leaf.view.file);
+            }
+        });
         this.setupDidaLinkHandler();
         this.registerObsidianProtocolHandler("dida-task", (params) => {
             let didaId: string | null = null;
@@ -2714,84 +2692,8 @@ export default class DidaSyncPlugin extends Plugin {
                         this.showTaskSuggestions(editor, cursor);
                     }, 10);
                 }
-                if (this.settings.enableNativeTaskSync) {
-                    const parsedCalloutLine = parseTaskLine(line);
-                    if (parsedCalloutLine && parsedCalloutLine.quotePrefix && parsedCalloutLine.didaId) {
-                        const didaId = parsedCalloutLine.didaId;
-                        const isCompleted = parsedCalloutLine.checkbox === "x";
-                        const task = this.settings.tasks.find(t => t.didaId === didaId);
-                        if (task) {
-                            const status = isCompleted ? 2 : 0;
-                            if (task.status !== status) {
-                                if (this._taskStatusChangeTimeout) {
-                                    clearTimeout(this._taskStatusChangeTimeout);
-                                    this._taskStatusChangeTimeout = null;
-                                }
-                                this._taskStatusChangeTimeout = window.setTimeout(async () => {
-                                    try {
-                                        this._isUpdatingNativeTaskStatus = true;
-                                        if (status === 2 && RRuleParser.hasRepeatRule(task)) {
-                                            const idx = this.settings.tasks.findIndex(t => t.didaId === didaId);
-                                            if (idx !== -1) await this.toggleTask(idx);
-                                        } else {
-                                            await this.updateTaskStatusDirectly(task, status);
-                                            this.refreshTaskView();
-                                            if (this.settings.accessToken) {
-                                                setTimeout(async () => {
-                                                    try {
-                                                        await this.toggleTaskInDidaList(task);
-                                                    } catch (e) { }
-                                                }, 0);
-                                            }
-                                        }
-                                    } catch (e) { }
-                                    finally {
-                                        this._isUpdatingNativeTaskStatus = false;
-                                        this._taskStatusChangeTimeout = null;
-                                    }
-                                }, 300);
-                            }
-                        }
-                    }
-                    const completedMatch = line.match(/^(\s*)-\s\[x\]\s.*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-f0-9]+)\)/i);
-                    const incompleteMatch = line.match(/^(\s*)-\s\[\s\]\s.*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-f0-9]+)\)/);
-                    if (completedMatch || incompleteMatch) {
-                        const didaId = (completedMatch || incompleteMatch)![2];
-                        const isCompleted = !!completedMatch;
-                        const task = this.settings.tasks.find(t => t.didaId === didaId);
-                        if (task) {
-                            const status = isCompleted ? 2 : 0;
-                            if (task.status !== status) {
-                                if (this._taskStatusChangeTimeout) {
-                                    clearTimeout(this._taskStatusChangeTimeout);
-                                    this._taskStatusChangeTimeout = null;
-                                }
-                                this._taskStatusChangeTimeout = window.setTimeout(async () => {
-                                    try {
-                                        this._isUpdatingNativeTaskStatus = true;
-                                        if (status === 2 && RRuleParser.hasRepeatRule(task)) {
-                                            const idx = this.settings.tasks.findIndex(t => t.didaId === didaId);
-                                            if (idx !== -1) await this.toggleTask(idx);
-                                        } else {
-                                            await this.updateTaskStatusDirectly(task, status);
-                                            this.refreshTaskView();
-                                            if (this.settings.accessToken) {
-                                                setTimeout(async () => {
-                                                    try {
-                                                        await this.toggleTaskInDidaList(task);
-                                                    } catch (e) { }
-                                                }, 0);
-                                            }
-                                        }
-                                    } catch (e) { }
-                                    finally {
-                                        this._isUpdatingNativeTaskStatus = false;
-                                        this._taskStatusChangeTimeout = null;
-                                    }
-                                }, 300);
-                            }
-                        }
-                    }
+                if (this.settings.enableNativeTaskSync && info?.file instanceof TFile) {
+                    this.nativeTaskSyncManager.observe(info.file, editor.getValue());
                 }
                 if (this.dateChangeDebounceTimer) {
                     clearTimeout(this.dateChangeDebounceTimer);

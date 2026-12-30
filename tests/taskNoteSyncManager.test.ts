@@ -162,13 +162,16 @@ async function run() {
     plugin.settings.taskNoteSyncUseRemoteQuery = true;
     plugin.apiClient.filterTasks = async (filters: any) => {
         remoteFilters = filters;
-        return [{ id: "r-completed", title: "Remote completed", status: 2, projectId: "p1", projectName: "项目甲", dueDate: "2026-06-25T10:00:00+0800" }];
+        return [{ id: "r-completed", didaId: "r-completed", title: "Remote completed", status: 2, projectId: "p1", projectName: "项目甲", dueDate: "2026-06-25T10:00:00+0800" }];
     };
     const remoteSelected = await manager.getTasksForRange(
         { type: "day", startDate: "2026-06-25", endDate: "2026-06-25" }
     );
     assert.deepEqual(remoteFilters.status, [0, 2]);
     assert.deepEqual(remoteSelected.map((task: any) => task.title), ["Beta", "Remote completed"]);
+    vaultData.set(file.path, '> [!didasync] {"range":"2026-06-25"}');
+    await manager.syncDidaBlocksInFile(file);
+    assert.equal((plugin.settings as any).completedTasks[0].didaId, "r-completed");
 
     vaultData.set(file.path, "Intro\n\nAfter");
     await manager.saveDidaBlockConfigInFile(file, {
@@ -225,6 +228,19 @@ async function run() {
     assert.ok(partial.includes("Updated [A]"));
     assert.ok(partial.endsWith(second));
     assert.ok(notices[notices.length - 1]?.includes("第 2 个待办块：offline"));
+    const onOpen = new TaskNoteSyncManager(app as any, plugin as any);
+    let queries = 0;
+    plugin.apiClient.filterTasks = async () => { queries++; return [open]; };
+    vaultData.set(file.path, project);
+    Object.assign(plugin.settings, { autoSync: false, syncInterval: 5 });
+    await onOpen.refreshActiveBlocks(true);
+    assert.equal(queries, 0);
+    Object.assign(plugin.settings, { autoSync: true });
+    await Promise.all([onOpen.refreshActiveBlocks(true), onOpen.refreshActiveBlocks(true)]);
+    await onOpen.refreshActiveBlocks(true);
+    assert.equal(queries, 1);
+    await onOpen.refreshActiveBlocks();
+    assert.equal(queries, 2);
     console.log("TaskNoteSyncManager tests passed");
 }
 

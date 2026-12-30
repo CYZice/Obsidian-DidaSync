@@ -109,7 +109,14 @@ async function run() {
     assert.equal(saveCount, 1, "merge should persist the remote id binding");
 
     const statuses: string[] = [];
+    const projected = new Map<string, number | null>();
     const syncPlugin = {
+        nativeTaskSyncManager: {
+            async projectStatuses(changes: Map<string, number | null>) {
+                for (const [id, status] of changes) projected.set(id, status);
+                return changes.size;
+            }
+        },
         settings: {
             accessToken: "access-token",
             tasks: [],
@@ -196,9 +203,12 @@ async function run() {
     const snapshotManager = new SyncManager(withTestTranslator(snapshotPlugin) as any);
     await snapshotManager.syncFromDidaList();
     assert.deepEqual(snapshotEvents, ["parent", "child"]);
+    assert.equal(projected.get("parent"), 2);
+    assert.equal(projected.get("child"), 2);
     remoteSnapshot[0].status = 0;
     await snapshotManager.syncFromDidaList();
     assert.deepEqual(reopened, ["parent"]);
+    assert.equal(projected.get("parent"), 0);
     assert.equal(snapshotEvents.length, 2, "unchanged completion should not be announced again");
 
     snapshotChild.status = 0;

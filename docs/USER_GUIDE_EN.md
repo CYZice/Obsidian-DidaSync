@@ -18,6 +18,8 @@ The sidebar lets you create, edit, complete, reorder, and move tasks between pro
 
 Enable **Native task sync** under Sync settings. Use a normal `- [ ]` task in Markdown, then run **Insert/create Dida task** to create or link it. Checking the task later updates the remote task.
 
+Check or reopen a task in your journal, project note, or weekly report to update every checkbox linked to the same Dida ID. The sidebar can stay closed. Removing one reference does not prompt you to delete the remote task while other references remain.
+
 When **Create subtasks from indentation** is enabled, indented checkboxes become subtasks of the nearest preceding checkbox with less indentation and inherit the parent's project. Sync or link each parent before creating its children; if the parent has no Dida link yet, or the child explicitly names a different project, DidaSync stops instead of creating an inconsistent task.
 
 ## Write tasks to notes
@@ -25,7 +27,7 @@ When **Create subtasks from indentation** is enabled, indented checkboxes become
 Open a note and choose **Insert to-do block** from the editor context menu, the list-plus ribbon button, or the command palette. Choose dates and lists to insert native Markdown checkboxes.
 
 - Use a fixed date or range for journals. When DidaSync recognizes the note’s date, it selects that period by default.
-- Use **Today** or **This week** for a rolling dashboard. New blocks in the active note refresh after a successful task sync. Use the refresh and settings buttons on each block.
+- Use **Today** or **This week** for a rolling dashboard. With automatic sync on, opening a note refreshes its new-format blocks once per configured interval, or sooner if the day changes. Successful task syncs also refresh blocks in the active note. Use each block’s buttons to refresh it or edit filters.
 - Choose **Refresh all blocks** from the editor context menu or command palette to update the current note, including legacy blocks. If a query fails, its block stays unchanged while the others refresh.
 - For a project, choose **All open tasks (any date)** and pick a list. This includes undated tasks. To review completed work, select a date or range and turn on **Include completed tasks**.
 - Expand **Tags and keywords** to search and select tags. Tasks must match any selected tag as well as the date, list and title filters. Type a keyword in **Keyword** to match titles containing that text.

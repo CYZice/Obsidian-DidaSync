@@ -1,5 +1,4 @@
 import { App, Editor, EditorPosition } from "obsidian";
-import { RRuleParser } from "../core/RRuleParser";
 import DidaSyncPlugin from "../main";
 import { CompactRepeatSettings } from "../modals/CompactRepeatSettings";
 import { TaskSchedulePicker } from "../modals/TaskSchedulePicker";
@@ -388,27 +387,7 @@ export class TaskActionMenu {
                                 try { this.plugin.handleDateChange(didaId, newDate, newTitle); } catch (t) { }
                             }, 150);
                         }
-                        if (statusChanged) {
-                            setTimeout(async () => {
-                                try {
-                                    const task = this.plugin.settings.tasks.find(t => t.didaId === didaId);
-                                    if (task) {
-                                        if (status === 2 && RRuleParser.hasRepeatRule(task)) {
-                                            const idx = this.plugin.settings.tasks.findIndex(t => t.didaId === didaId);
-                                            if (idx !== -1) await this.plugin.toggleTask(idx);
-                                        } else {
-                                            await this.plugin.updateTaskStatusDirectly(task, status);
-                                            this.plugin.refreshTaskView();
-                                            if (this.plugin.settings.accessToken) {
-                                                setTimeout(async () => {
-                                                    try { await this.plugin.toggleTaskInDidaList(task); } catch (t) { }
-                                                }, 0);
-                                            }
-                                        }
-                                    }
-                                } catch (t) { }
-                            }, 200);
-                        }
+                        if (statusChanged) void this.plugin.applyLinkedStatus(didaId, status);
                     }
                 }
             }

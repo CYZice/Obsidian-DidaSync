@@ -143,6 +143,48 @@ async function run() {
     );
     assert.equal(manager.findParentTask(nestedCodeBlockContent, "CodeBlock.md", 4)?.didaId, "codeParent123");
 
+    const link = "- [ ] Draft [Dida](obsidian://dida-task?didaId=abc123) #work";
+    const notes = ["Daily", "Project", "Weekly"].map(path => ({ path, stat: { mtime: 1 } }));
+    const texts = new Map([
+        [notes[0], link + "\r\n> " + link],
+        [notes[1], "> " + link],
+        [notes[2], ["~~~", link, "~~~", "> ```md", "> " + link, "> ```", link].join("\n")]
+    ]);
+    const timers = new Map<number, () => void>();
+    const intents: any[] = [];
+    let seq = 0;
+    Object.assign(window, {
+        setTimeout(fn: () => void) { timers.set(++seq, fn); return seq; },
+        clearTimeout(id: number) { timers.delete(id); }
+    });
+    Object.assign(manager.plugin, {
+        settings: { enableNativeTaskSync: true },
+        applyLinkedStatus: async (id: string, status: number) => { intents.push([id, status]); },
+        taskNoteSyncManager: { editorFor() { return undefined; } },
+        app: { vault: {
+            getMarkdownFiles: () => notes,
+            cachedRead: async (f: typeof notes[number]) => texts.get(f),
+            process: async (f: typeof notes[number], update: (value: string) => string) => {
+                const value = update(texts.get(f)!);
+                texts.set(f, value);
+                return value;
+            }
+        } }
+    });
+    manager.remember(notes[0], link);
+    manager.observe(notes[0], texts.get(notes[0]));
+    assert.equal(timers.size, 0);
+    manager.observe(notes[0], texts.get(notes[0])!.replace("[ ]", "[x]"));
+    for (const invoke of timers.values()) invoke();
+    timers.clear();
+    assert.deepEqual(intents, [["abc123", 2]]);
+    const originalTexts = new Map(texts);
+    assert.equal(await manager.projectStatuses(new Map([["abc123", 2]])), 4);
+    assert.equal(texts.get(notes[2]), originalTexts.get(notes[2])!.slice(0, -link.length) + link.replace("[ ]", "[x]"));
+    for (const file of notes) manager.observe(file, texts.get(file));
+    assert.equal(timers.size, 0);
+    assert.equal(await manager.projectStatuses(new Map([["abc123", 0]])), 4);
+    assert.deepEqual(texts, originalTexts);
     (globalThis as any).window.offline();
     assert.equal(manager.getNetworkStatus(), false);
     (globalThis as any).window.online();

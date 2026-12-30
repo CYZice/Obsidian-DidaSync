@@ -6,6 +6,7 @@ import { DidaSyncSettings, SyncDeletionCandidate } from "../types";
 
 interface LocalDeletionHost {
     settings: DidaSyncSettings;
+    taskNoteSyncManager?: { editorFor(file: TFile): { getValue(): string } | undefined };
     saveSettings(): Promise<void>;
 }
 
@@ -23,13 +24,20 @@ export class LocalDeletionTracker {
         const existing = new Map(this.list().map(candidate => [candidate.id, candidate]));
         const previousLinkIndex = this.host.settings.nativeTaskLinkIndex || {};
         const migratedLinks = new Set<string>();
+        const protectedLinks = new Set<string>();
         const currentLinkIndex: DidaSyncSettings["nativeTaskLinkIndex"] = {};
 
         for (const file of this.app.vault.getMarkdownFiles()) {
             const content = await this.app.vault.cachedRead(file);
             indexNoteFile(noteFiles, file, content);
+            // Unsaved additions also veto a deletion; unsaved removals cannot trigger one.
+            const draft = this.host.taskNoteSyncManager?.editorFor(file)?.getValue();
+            if (draft && draft !== content) {
+                for (const match of draft.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g)) protectedLinks.add(match[1]);
+            }
             const { manualContent, generated } = splitTaskLinks(content, this.host.settings.taskNoteSyncTargetBlockHeader);
             for (const id of generated) {
+                protectedLinks.add(id);
                 if (previousLinkIndex[id]?.path === file.path) migratedLinks.add(id);
             }
             const matches = manualContent.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g);
@@ -52,7 +60,7 @@ export class LocalDeletionTracker {
             const task = (this.host.settings.tasks || []).find(item => item.didaId === remoteId);
             if (!task || detached.has(key) || currentLinkIndex[remoteId]) continue;
             const file = this.app.vault.getAbstractFileByPath(normalizePath(previous.path));
-            if (migratedLinks.has(remoteId)) continue;
+            if (protectedLinks.has(remoteId)) continue;
             detected.set(key, existing.get(key) || {
                 id: key,
                 entityKind: "task",
@@ -97,7 +105,7 @@ export class LocalDeletionTracker {
         for (const task of this.host.settings.tasks || []) {
             if (!task.didaId || !task.hasLink || !task.linkPath) continue;
             const key = `task:${task.didaId}`;
-            if (detached.has(key)) continue;
+            if (detached.has(key) || currentLinkIndex[task.didaId] || protectedLinks.has(task.didaId)) continue;
             const path = normalizePath(task.linkPath);
             const file = this.app.vault.getAbstractFileByPath(path);
             let reason: SyncDeletionCandidate["reason"] | null = null;

@@ -410,9 +410,22 @@ async function run() {
     const linkedFile = await trackerEnv.app.vault.create("Tasks.md", "- [ ] Linked Task [🔗Dida](obsidian://dida-task?didaId=remote-task)\n");
     await tracker.scan();
     assert.equal(trackerRuntime.plugin.settings.nativeTaskLinkIndex["remote-task"].path, "Tasks.md");
+    Object.assign(trackerRuntime.plugin.settings.tasks[0], { hasLink: true, linkPath: "Tasks.md" });
+    const weekly = await trackerEnv.app.vault.create("Weekly.md", await trackerEnv.app.vault.read(linkedFile));
     await trackerEnv.app.vault.modify(linkedFile, "- [ ] another task\n");
     await tracker.scan();
+    assert.equal(tracker.list().length, 0);
+    await trackerEnv.app.vault.modify(weekly, "# Weekly\n");
+    await tracker.scan();
     assert.equal(tracker.list()[0].reason, "local_task_line_missing");
+    const draft = "- [ ] Still linked [Dida](obsidian://dida-task?didaId=remote-task)";
+    const withDraft = new LocalDeletionTracker(trackerEnv.app, {
+        ...trackerRuntime.plugin,
+        taskNoteSyncManager: { editorFor: (file: any) => file === weekly ? { getValue: () => draft } : undefined }
+    });
+    await withDraft.scan();
+    assert.equal(withDraft.list().length, 0);
+    await tracker.scan();
     await tracker.detach(tracker.list()[0]);
     assert.equal(tracker.list().length, 0);
     assert.equal(trackerRuntime.plugin.settings.detachedSyncEntities.includes("task:remote-task"), true);

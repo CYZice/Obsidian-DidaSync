@@ -1,5 +1,6 @@
 import { App, Editor, MarkdownView, normalizePath, Notice, TFile } from "obsidian";
 import DidaSyncPlugin from "../main";
+import { mergeCompletedTasks } from "../completedTaskCache";
 import {
     DidaSyncBlockConfig,
     DidaSyncBlockRange,
@@ -97,6 +98,8 @@ interface ParsedTaskBlock {
 export class TaskNoteSyncManager {
     app: App;
     plugin: DidaSyncPlugin;
+    private refreshed = new WeakMap<TFile, number>();
+    private refreshing = new WeakSet<TFile>();
 
     constructor(app: App, plugin: DidaSyncPlugin) {
         this.app = app;
@@ -125,7 +128,7 @@ export class TaskNoteSyncManager {
         return parseDidaSyncBlocks(lines, this.plugin.settings.taskNoteSyncTargetBlockHeader, this.plugin.settings.taskNoteSyncWeekStart);
     }
 
-    private editorFor(file: TFile): Editor | undefined {
+    editorFor(file: TFile): Editor | undefined {
         const active = this.app.workspace.getActiveViewOfType?.(MarkdownView);
         if (active?.file === file && active.getMode() === "source") return active.editor;
         for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
@@ -146,10 +149,12 @@ export class TaskNoteSyncManager {
             while (original[start] === next[start]) start++;
             while (commonEnd < Math.min(original.length, next.length) - start &&
                 original[original.length - commonEnd - 1] === next[next.length - commonEnd - 1]) commonEnd++;
+            this.plugin.nativeTaskSyncManager?.remember(file, next);
             editor.replaceRange(next.slice(start, next.length - commonEnd), editor.offsetToPos(start), editor.offsetToPos(original.length - commonEnd));
         } else {
             await this.app.vault.process(file, current => {
                 if (current !== original || this.editorFor(file)) throw changed();
+                this.plugin.nativeTaskSyncManager?.remember(file, next);
                 return next;
             });
         }
@@ -173,6 +178,13 @@ export class TaskNoteSyncManager {
             seen.add(id);
             return true;
         });
+        // History returned by the block query may not exist in the active task list.
+        // Keep its remote ID and project so a later uncheck restores the same task.
+        const completed = filtered.filter(task => task.didaId && task.status === 2);
+        if (completed.length) {
+            const settings = this.plugin.settings;
+            settings.completedTasks = mergeCompletedTasks(settings.completedTasks || [], completed);
+        }
         const generated = this.formatDidaBlockTasks(filtered, block.range, block.isCallout);
         return refreshBlockRows(lines, block, generated, rows.keep);
     }
@@ -199,9 +211,22 @@ export class TaskNoteSyncManager {
         }
     }
 
-    async refreshActiveBlocks() {
+    async refreshActiveBlocks(onOpen = false) {
         const file = this.app.workspace.getActiveFile();
-        if (file instanceof TFile && file.extension === "md") await this.syncDidaBlocksInFile(file, undefined, true);
+        if (!(file instanceof TFile) || file.extension !== "md" || this.refreshing.has(file)) return;
+        if (onOpen) {
+            const settings = this.plugin.settings;
+            if (!settings.autoSync || (settings.taskNoteSyncUseRemoteQuery && !settings.accessToken)) return;
+            const last = this.refreshed.get(file);
+            if (last && Date.now() - last < settings.syncInterval * 60000 &&
+                new Date(last).toDateString() === new Date().toDateString()) return;
+        }
+        this.refreshing.add(file);
+        try {
+            await this.syncDidaBlocksInFile(file, undefined, true);
+        } finally {
+            this.refreshing.delete(file);
+        }
     }
 
     async syncDidaBlocksInFile(file: TFile, lineIndex?: number, automatic = false) {
@@ -240,6 +265,7 @@ export class TaskNoteSyncManager {
             }
             if (automatic && this.app.workspace.getActiveFile() !== file) return;
             if (synced) await this.commitBlockEdit(file, content, lines.join(eol), editor);
+            if (synced && !failed && lineIndex === undefined) this.refreshed.set(file, Date.now());
             if (!automatic) {
                 const skipped = blocks.length - synced - failed;
                 if (blocks.length === 1 && failed) {

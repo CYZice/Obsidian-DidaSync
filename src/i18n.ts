@@ -84,7 +84,7 @@ const en = {
     // --------------------------------------------------------- settings: sync
     "settings.sync.heading.basic": "Basic sync",
     "settings.sync.autoSync.name": "Automatic sync",
-    "settings.sync.autoSync.desc": "Periodically sync tasks from Dida365 when enabled.",
+    "settings.sync.autoSync.desc": "Sync tasks periodically and refresh to-do blocks when opening a note. Reopening the same note within the sync interval skips the extra refresh.",
     "settings.sync.interval.name": "Sync interval",
     "settings.sync.interval.desc": "Automatic sync interval, in minutes.",
     "settings.sync.manual.name": "Manual task sync",
@@ -1001,7 +1001,7 @@ const zh: Record<MessageKey, string> = {
 
     "settings.sync.heading.basic": "基础同步",
     "settings.sync.autoSync.name": "自动同步",
-    "settings.sync.autoSync.desc": "启用后会定期从滴答清单同步任务。",
+    "settings.sync.autoSync.desc": "定期同步任务，打开笔记时刷新待办块。同步间隔内重复打开同一篇笔记，不会反复刷新。",
     "settings.sync.interval.name": "同步间隔",
     "settings.sync.interval.desc": "自动同步间隔时间，单位为分钟。",
     "settings.sync.manual.name": "手动同步任务",
