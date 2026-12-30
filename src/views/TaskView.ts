@@ -1,3 +1,4 @@
+import { taskDayLabel, renderDetailDate, detailField } from "./taskDetailFields";
 import { ItemView, Modal, Notice, WorkspaceLeaf } from 'obsidian';
 import DidaSyncPlugin from '../main';
 import { Menu, Platform } from 'obsidian';
@@ -4551,19 +4552,7 @@ export class TaskView extends ItemView {
 
             // ---- 行内详情：标题 / 检查项 / 描述 / 底部信息，参考滴答清单的详情面板
             const titleRow = details.createDiv("dida-task-detail-header");
-            const titleInput = titleRow.createEl("textarea", {
-                cls: "dida-task-detail-title-input"
-            });
-            titleInput.value = currentTask.title || "";
-            titleInput.placeholder = this.t("taskView.detailTitlePlaceholder");
-            titleInput.spellcheck = false;
-            titleInput.rows = 1;
-            const autoGrowTitle = () => {
-                titleInput.setCssStyles({ height: "auto" });
-                titleInput.setCssStyles({ height: `${Math.max(24, titleInput.scrollHeight)}px` });
-            };
-            titleInput.addEventListener("input", autoGrowTitle);
-            window.setTimeout(autoGrowTitle, 0);
+            const titleInput = detailField(titleRow, currentTask.title, this.t("taskView.detailTitlePlaceholder"), true);
 
             const checkSection = details.createDiv("dida-task-detail-check-items");
             const checkList = checkSection.createDiv("dida-check-items-list");
@@ -4644,15 +4633,7 @@ export class TaskView extends ItemView {
                 contentValue = currentTask.desc || "";
             }
 
-            const contentTextarea = contentRow.createEl("textarea", { cls: "dida-task-detail-textarea" });
-            contentTextarea.placeholder = this.t("timeline.contentPlaceholder");
-            contentTextarea.value = contentValue;
-            const autoGrowTextarea = () => {
-                contentTextarea.setCssStyles({ height: "auto" });
-                contentTextarea.setCssStyles({ height: `${Math.max(64, contentTextarea.scrollHeight)}px` });
-            };
-            contentTextarea.addEventListener("input", autoGrowTextarea);
-            window.setTimeout(autoGrowTextarea, 0);
+            const contentTextarea = detailField(contentRow, contentValue, this.t("timeline.contentPlaceholder"));
 
             const footer = details.createDiv("dida-task-detail-footer");
             const projectSpan = footer.createEl("span", { cls: "dida-task-detail-project dida-clickable-project" });
@@ -4673,28 +4654,7 @@ export class TaskView extends ItemView {
             };
             const dateChip = footer.createEl("span", { cls: "dida-task-detail-date dida-clickable-date" });
             dateChip.title = this.t("timeline.setDueDate");
-            const dueValue = currentTask.dueDate || currentTask.startDate;
-            const dueDate = dueValue ? new Date(dueValue) : null;
-            const hasValidDue = !!dueDate && !Number.isNaN(dueDate.getTime());
-            if (hasValidDue && dueDate) {
-                const timeLabel = `${String(dueDate.getHours()).padStart(2, "0")}:${String(dueDate.getMinutes()).padStart(2, "0")}`;
-                const dayLabel = this.formatTaskRowDateLabel(dueValue);
-                dateChip.textContent = currentTask.isAllDay
-                    ? `${dayLabel} · ${this.t("schedule.allDay")}`
-                    : `${dayLabel} ${timeLabel}`;
-                const todayStart = new Date();
-                todayStart.setHours(0, 0, 0, 0);
-                const compareDay = new Date(dueDate);
-                compareDay.setHours(0, 0, 0, 0);
-                if (currentTask.status !== 2 && compareDay.getTime() < todayStart.getTime()) {
-                    dateChip.addClass("overdue");
-                } else if (compareDay.getTime() === todayStart.getTime()) {
-                    dateChip.addClass("today");
-                }
-            } else {
-                dateChip.textContent = this.t("taskView.setDate");
-                dateChip.addClass("is-empty");
-            }
+            renderDetailDate(this.plugin, dateChip, currentTask, currentTask.status);
 
             if (currentTask.didaId) {
                 this.plugin.findFilesWithDidaId(currentTask.didaId).then(files => {
@@ -5037,18 +4997,7 @@ export class TaskView extends ItemView {
     }
 
     formatTaskRowDateLabel(value: string | null | undefined): string {
-        if (!value) return "";
-        const parsed = new Date(value);
-        if (Number.isNaN(parsed.getTime())) return "";
-        const target = new Date(parsed);
-        target.setHours(0, 0, 0, 0);
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const diffDays = Math.round((target.getTime() - today.getTime()) / 86400000);
-        if (diffDays === 0) return this.t("taskView.dueToday");
-        if (diffDays === 1) return this.t("taskView.dueTomorrow");
-        if (diffDays === -1) return this.t("taskView.dueYesterday");
-        return `${target.getMonth() + 1}/${target.getDate()}`;
+        return taskDayLabel(this.plugin, value);
     }
 
     async cycleTaskPriority(index: number) {

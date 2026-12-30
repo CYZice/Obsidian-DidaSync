@@ -3,36 +3,39 @@ import type DidaSyncPlugin from "../main";
 import type { DidaTask, TaskScheduleInput } from "../types";
 import { DatePickerModal } from "./DatePickerModal";
 
+import { TaskDetailMenu } from "../TaskDetailMenu";
+import { detailField, renderDetailDate } from "../views/taskDetailFields";
+
 export class LinkedTaskModal extends Modal {
+    private menu = new TaskDetailMenu();
+    private resize?: ResizeObserver;
     private picker?: DatePickerModal;
 
-    constructor(private plugin: DidaSyncPlugin, private task: DidaTask) {
+    constructor(private plugin: DidaSyncPlugin, private task: DidaTask, private anchor?: DOMRect) {
         super(plugin.app);
     }
 
     onOpen() {
         const { plugin, task, contentEl } = this;
         this.modalEl.addClass("dida-linked-task");
-        this.setTitle(plugin.t("linkedTask.edit"));
-        const title = contentEl.createEl("input", { type: "text", value: task.title,
-            attr: { "aria-label": plugin.t("taskView.detailTitlePlaceholder") } });
-        const description = contentEl.createEl("textarea", {
-            attr: { rows: 4, placeholder: plugin.t("linkedTask.description"), "aria-label": plugin.t("linkedTask.description") } });
-        const originalDescription = task.content || task.desc || "";
-        description.value = originalDescription;
-        const fields = contentEl.createDiv("dida-linked-fields");
-        const date = fields.createEl("button");
-        setIcon(date.createSpan(), "calendar-days");
-        const label = date.createSpan();
+        this.modalEl.setAttribute("aria-label", plugin.t("linkedTask.edit"));
+        this.containerEl.addClass("dida-linked-container");
+        const title = detailField(contentEl.createDiv("dida-task-detail-header"), task.title,
+            plugin.t("taskView.detailTitlePlaceholder"), true);
+        const body = task.kind === "CHECKLIST" ? "desc" : "content";
+        const originalDescription = task[body] || "";
+        const description = detailField(contentEl.createDiv("dida-task-detail-content"), originalDescription,
+            plugin.t("linkedTask.description"));
+        const fields = contentEl.createDiv("dida-task-detail-footer");
+        const project = fields.createEl("button", { cls: "dida-task-detail-project dida-clickable-project" });
+        project.title = plugin.t("taskView.switchProject");
+        setIcon(project.createSpan(), "folder");
+        const name = project.createSpan();
+        const priority = fields.createEl("button", { cls: "dida-task-detail-priority-btn" });
+        setIcon(priority, "flag");
+        const date = fields.createEl("button", { cls: "dida-task-detail-date dida-clickable-date" });
         let schedule: TaskScheduleInput | undefined;
-        const renderDate = (value: Partial<TaskScheduleInput>) => {
-            const day = value.dueDate || value.startDate;
-            label.setText(day ? new Date(day).toLocaleString(plugin.getUiLanguage(), {
-                year: "numeric", month: "short", day: "numeric",
-                ...(!value.isAllDay && { hour: "2-digit", minute: "2-digit" })
-            }) : plugin.t("taskView.setDate"));
-        };
-        renderDate(task);
+        renderDetailDate(plugin, date, task, task.status);
         date.onclick = () => {
             this.picker = new DatePickerModal(this.app, null, (start, isAllDay, end, repeatFlag) => {
                 schedule = {
@@ -40,26 +43,58 @@ export class LinkedTaskModal extends Modal {
                     dueDate: start ? plugin.formatDidaDateTime(end || start) : null,
                     isAllDay, repeatFlag: repeatFlag || ""
                 };
-                renderDate(schedule);
+                renderDetailDate(plugin, date, schedule, task.status);
             }, date, plugin, null, { initialSchedule: schedule || task });
             this.picker.open();
         };
-        const priority = fields.createEl("select", { attr: { "aria-label": plugin.t("taskView.priorityLabel") } });
-        for (const [value, key] of [[0, "taskView.priorityNone"], [5, "taskView.priorityMenuHigh"],
-            [3, "taskView.priorityMenuMedium"], [1, "taskView.priorityMenuLow"]] as const) {
-            priority.createEl("option", { value: String(value), text: plugin.t(key) });
-        }
-        priority.value = String(task.priority || 0);
-        const project = fields.createEl("select", { attr: { "aria-label": plugin.t("modal.addTask.project") } });
+        let rank = task.priority || 0;
+        const levels = [
+            [5, "taskView.priorityMenuHigh", "dida-priority-high"],
+            [3, "taskView.priorityMenuMedium", "dida-priority-medium"],
+            [1, "taskView.priorityMenuLow", "dida-priority-low"],
+            [0, "taskView.priorityNone", ""]
+        ] as const;
+        const showPriority = () => {
+            for (const [value, key, cls] of levels) {
+                if (cls) priority.toggleClass(cls, value === rank);
+                if (value === rank) priority.setAttribute("aria-label", plugin.t(key));
+            }
+        };
+        showPriority();
+        priority.onclick = () => this.menu.toggle(priority, menu => {
+            for (const [value, key] of levels) {
+                menu.addItem(item => item.setTitle(plugin.t(key)).setChecked(value === rank)
+                    .onClick(() => { rank = value; showPriority(); }));
+            }
+        });
         const original = task.projectId || "inbox";
         const options = new Map([[original, task.projectName || plugin.getProjectDisplayInfo(original).name]]);
         for (const entry of plugin.getAvailableProjectConfigs()) {
             if (!entry.isArchived && !entry.isLocalOnly && entry.id) options.set(entry.id, entry.name);
         }
-        for (const [value, name] of options) project.createEl("option", { value, text: plugin.getProjectDisplayName(name) });
-        const actions = contentEl.createDiv("modal-button-container");
-        actions.createEl("button", { text: plugin.t("common.cancel") }).onclick = () => this.close();
-        const save = actions.createEl("button", { cls: "mod-cta", text: plugin.t("common.save") });
+        let selected = original;
+        const showProject = () => name.setText(plugin.getProjectDisplayName(options.get(selected)!));
+        showProject();
+        project.onclick = () => this.menu.toggle(project, menu => {
+            for (const [id, label] of options) {
+                menu.addItem(item => item.setTitle(plugin.getProjectDisplayName(label)).setChecked(selected === id)
+                    .onClick(() => { selected = id; showProject(); }));
+            }
+        });
+        const save = fields.createEl("button", { cls: "mod-cta", text: plugin.t("common.save") });
+        const anchor = this.anchor;
+        if (anchor) {
+            const modal = this.modalEl;
+            this.resize = new ResizeObserver(() => {
+                const { innerWidth, innerHeight } = modal.ownerDocument.defaultView!;
+                const top = anchor.bottom + 8;
+                const y = top + modal.offsetHeight < innerHeight - 10 ? top : anchor.top - modal.offsetHeight - 8;
+                modal.style.left = Math.max(10, Math.min(anchor.left - 16, innerWidth - modal.offsetWidth - 10)) + "px";
+                modal.style.top = Math.max(10, Math.min(y, innerHeight - modal.offsetHeight - 10)) + "px";
+            });
+            modal.addClass("is-anchored");
+            this.resize.observe(modal);
+        }
         save.onclick = async () => {
             if (!title.value.trim()) {
                 title.focus();
@@ -70,9 +105,12 @@ export class LinkedTaskModal extends Modal {
             try {
                 const patch: Partial<DidaTask> = { ...schedule };
                 if (title.value.trim() !== task.title) patch.title = title.value.trim();
-                if (Number(priority.value) !== (task.priority || 0)) patch.priority = Number(priority.value);
-                if (description.value !== originalDescription) patch.content = patch.desc = description.value;
-                await plugin.saveLinkedTask(task, patch, project.value !== original ? project.value : undefined);
+                if (rank !== (task.priority || 0)) patch.priority = rank;
+                if (description.value !== originalDescription) {
+                    patch[body] = description.value;
+                    if (task.items?.length) patch.content = patch.desc = description.value;
+                }
+                await plugin.saveLinkedTask(task, patch, selected !== original ? selected : undefined);
                 this.close();
             } catch (error) {
                 save.disabled = false;
@@ -82,6 +120,8 @@ export class LinkedTaskModal extends Modal {
     }
 
     onClose() {
+        this.resize?.disconnect();
+        this.menu.close();
         this.picker?.close();
         this.contentEl.empty();
     }

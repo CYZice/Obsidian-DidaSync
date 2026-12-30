@@ -579,31 +579,49 @@
     margin-left: 10px;
 }
 
+.dida-linked-container .modal-bg {
+    opacity: 0.1 !important;
+}
 .modal.dida-linked-task {
-    width: min(500px, 94vw);
+    width: min(368px, calc(100vw - 20px));
+    max-height: min(70vh, 460px);
+    padding: 14px 16px 12px;
+    border-radius: 12px;
 }
-.dida-linked-task .modal-content > :is(input, textarea) {
-    width: 100%;
-    margin-bottom: 10px;
+.modal.dida-linked-task.is-anchored {
+    position: fixed;
 }
-.dida-linked-task textarea {
-    resize: vertical;
+.dida-linked-task .modal-header {
+    display: none;
 }
-.dida-linked-fields {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+.dida-linked-task .dida-task-detail-header {
+    padding-right: 22px;
 }
-.dida-linked-fields button {
-    gap: 6px;
+.dida-linked-task .dida-task-detail-textarea,
+.dida-linked-task .dida-task-detail-title-input {
+    max-height: 24vh;
+    overflow-y: auto;
 }
-.dida-linked-fields select {
-    min-width: 0;
-    max-width: 100%;
+.dida-linked-task .dida-task-detail-footer button {
+    font-size: inherit;
+}
+.dida-linked-task .dida-task-detail-footer button:not(.mod-cta) {
+    background: transparent;
+    box-shadow: none;
+    height: 24px;
+}
+.dida-linked-task .dida-task-detail-project {
+    max-width: 38%;
+    color: inherit;
+}
+.dida-linked-task .dida-task-detail-project span:last-child {
+    overflow: hidden;
     text-overflow: ellipsis;
 }
-.dida-linked-fields select:last-child {
-    flex: 1 1 110px;
+.dida-linked-task .mod-cta {
+    margin-left: auto;
+    padding-inline: 12px;
+    height: 26px;
 }
 
 .dida-task-create-popup {

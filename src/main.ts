@@ -2654,7 +2654,7 @@ export default class DidaSyncPlugin extends Plugin {
             if (!id) return;
             event.preventDefault();
             event.stopPropagation();
-            this.openTaskDetails(id);
+            this.openTaskDetails(id, link.getBoundingClientRect());
         }, true);
         let openRefresh: number | undefined;
         this.register(() => window.clearTimeout(openRefresh));
@@ -3293,11 +3293,11 @@ export default class DidaSyncPlugin extends Plugin {
         }
     }
 
-    openTaskDetails(didaId: string) {
+    openTaskDetails(didaId: string, anchor?: DOMRect) {
         const task = this.settings.tasks.find(t => t.didaId === didaId)
             || this.settings.completedTasks.find(t => t.didaId === didaId);
         if (!task) return new Notice(this.t("error.taskNotFound"));
-        new LinkedTaskModal(this, task).open();
+        new LinkedTaskModal(this, task, anchor).open();
     }
 
     async saveLinkedTask(task: DidaTask, patch: Partial<DidaTask>, projectId?: string) {
