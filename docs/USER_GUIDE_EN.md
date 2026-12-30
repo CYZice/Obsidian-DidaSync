@@ -20,7 +20,18 @@ When **Create subtasks from indentation** is enabled, indented checkboxes become
 
 ## Write tasks to notes
 
-Run **Sync tasks to note** and choose a day, week, month, year, or custom range. Select the project scope and destination folder. DidaSync writes a Markdown summary using the configured block and path patterns.
+Open a note and choose **Insert to-do block** from the editor context menu, the list-plus ribbon button, or the command palette. Choose dates and lists to insert native Markdown checkboxes.
+
+- Use a fixed date or range for journals. When DidaSync recognizes the note’s date, it selects that period by default.
+- Use **Today** or **This week** for a rolling dashboard. New blocks in the active note refresh after a successful task sync. Use the refresh and settings buttons on the block, or refresh all blocks from the editor context menu.
+- For a project, choose **All open tasks (any date)** and pick a list. This includes undated tasks. To review completed work, select a date or range and turn on **Include completed tasks**.
+- Expand **Tags and keywords** to search and select tags. Tasks must match any selected tag as well as the date, list and title filters. Type a keyword in **Keyword** to match titles containing that text.
+- Drag tasks from the sidebar or select and drag whole Markdown task lines in the editor. Manually added tasks stay when filters change. Moving a local checkbox does not create a remote task.
+- Choose **DidaSync: Create summary note** from the command palette to write a separate daily, weekly, monthly, yearly, or custom summary using your configured path patterns.
+
+Legacy inline configurations support manual refresh. Editing and saving a legacy block moves its configuration into a hidden comment. Ordinary unconfigured callouts stay untouched.
+
+Legacy blocks accept `"task_name":".*meeting.*"` as a title regex. Saving converts it to `titleRegex`. Use only one of `task_name`, `titleRegex` and `titleContains`.
 
 ## Sync Dida notes
 

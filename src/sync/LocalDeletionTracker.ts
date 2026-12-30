@@ -1,6 +1,7 @@
 import { App, normalizePath, TFile } from "obsidian";
 import { parseNoteDocument, renderNoteDocument } from "../noteDocument";
 import { indexNoteFile, NoteFileIndex, notePathStem, readNoteFileIndex } from "./NoteFileIndex";
+import { splitTaskLinks } from "../taskNoteBlock";
 import { DidaSyncSettings, SyncDeletionCandidate } from "../types";
 
 interface LocalDeletionHost {
@@ -21,12 +22,17 @@ export class LocalDeletionTracker {
         const detached = new Set(Array.isArray(this.host.settings.detachedSyncEntities) ? this.host.settings.detachedSyncEntities : []);
         const existing = new Map(this.list().map(candidate => [candidate.id, candidate]));
         const previousLinkIndex = this.host.settings.nativeTaskLinkIndex || {};
+        const migratedLinks = new Set<string>();
         const currentLinkIndex: DidaSyncSettings["nativeTaskLinkIndex"] = {};
 
         for (const file of this.app.vault.getMarkdownFiles()) {
             const content = await this.app.vault.cachedRead(file);
             indexNoteFile(noteFiles, file, content);
-            const matches = content.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g);
+            const { manualContent, generated } = splitTaskLinks(content, this.host.settings.taskNoteSyncTargetBlockHeader);
+            for (const id of generated) {
+                if (previousLinkIndex[id]?.path === file.path) migratedLinks.add(id);
+            }
+            const matches = manualContent.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g);
             for (const match of matches) {
                 const remoteId = decodeURIComponent(match[1]);
                 if (detached.has(`task:${remoteId}`)) continue;
@@ -46,6 +52,7 @@ export class LocalDeletionTracker {
             const task = (this.host.settings.tasks || []).find(item => item.didaId === remoteId);
             if (!task || detached.has(key) || currentLinkIndex[remoteId]) continue;
             const file = this.app.vault.getAbstractFileByPath(normalizePath(previous.path));
+            if (migratedLinks.has(remoteId)) continue;
             detected.set(key, existing.get(key) || {
                 id: key,
                 entityKind: "task",
@@ -118,7 +125,7 @@ export class LocalDeletionTracker {
         const nextLinkIndex = { ...previousLinkIndex, ...currentLinkIndex };
         Object.keys(nextLinkIndex).forEach(remoteId => {
             const taskExists = (this.host.settings.tasks || []).some(task => task.didaId === remoteId);
-            if (!taskExists && !currentLinkIndex[remoteId]) delete nextLinkIndex[remoteId];
+            if ((migratedLinks.has(remoteId) || !taskExists) && !currentLinkIndex[remoteId]) delete nextLinkIndex[remoteId];
         });
         const next = [...detected.values()];
         const changed = relinked || JSON.stringify(this.list()) !== JSON.stringify(next)

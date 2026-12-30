@@ -1,11 +1,13 @@
-import { App, normalizePath, Notice, TFile } from "obsidian";
+import { App, Editor, MarkdownView, normalizePath, Notice, TFile } from "obsidian";
 import DidaSyncPlugin from "../main";
 import {
     DidaSyncBlockConfig,
+    DidaSyncBlockRange,
     insertDidaSyncBlock,
     parseDidaSyncBlocks,
-    quoteCalloutLine,
-    replaceDidaSyncBlockContent,
+    collectBlockRows,
+    refreshBlockRows,
+    ParsedDidaSyncBlock,
     replaceDidaSyncBlockDeclaration
 } from "../taskNoteBlock";
 import { formatTaskLineFromTask, parseTaskLine } from "../taskLineFormat";
@@ -55,6 +57,7 @@ export interface TaskNoteSyncResolvedContext {
 
 export interface TaskNoteDidaBlockSummaryItem {
     blockIndex: number;
+    declaration: string;
     lineIndex: number;
     title: string;
     header: string;
@@ -75,6 +78,8 @@ export interface TaskNoteDidaBlockAnalysis {
 
 export interface SaveDidaBlockConfigOptions {
     blockIndex?: number;
+    insertLine?: number;
+    expectedDeclaration?: string;
     header: string;
     config: DidaSyncBlockConfig;
 }
@@ -112,78 +117,140 @@ export class TaskNoteSyncManager {
         }
     }
 
-    async syncDidaBlocksInFile(file: TFile) {
+    private parseBlocks(lines: string[]) {
+        return parseDidaSyncBlocks(lines, this.plugin.settings.taskNoteSyncTargetBlockHeader, this.plugin.settings.taskNoteSyncWeekStart);
+    }
+
+    private editorFor(file: TFile): Editor | undefined {
+        const active = this.app.workspace.getActiveViewOfType?.(MarkdownView);
+        if (active?.file === file && active.getMode() === "source") return active.editor;
+        for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
+            const view = leaf.view;
+            if (view instanceof MarkdownView && view.file === file && view.getMode() === "source") return view.editor;
+        }
+        return undefined;
+    }
+
+    // Never overwrite edits made while the task query was in flight.
+    private async commitBlockEdit(file: TFile, original: string, next: string, editor?: Editor) {
+        if (original === next) return;
+        const changed = () => new Error(this.plugin.t("taskNote.changed"));
+        if (editor) {
+            if (this.editorFor(file) !== editor || editor.getValue() !== original) throw changed();
+            let start = 0;
+            let commonEnd = 0;
+            while (original[start] === next[start]) start++;
+            while (commonEnd < Math.min(original.length, next.length) - start &&
+                original[original.length - commonEnd - 1] === next[next.length - commonEnd - 1]) commonEnd++;
+            editor.replaceRange(next.slice(start, next.length - commonEnd), editor.offsetToPos(start), editor.offsetToPos(original.length - commonEnd));
+        } else {
+            await this.app.vault.process(file, current => {
+                if (current !== original || this.editorFor(file)) throw changed();
+                return next;
+            });
+        }
+    }
+
+    private async populateBlock(lines: string[], block: ParsedDidaSyncBlock, rows = collectBlockRows(lines, block)) {
+        const tasks = await this.getTasksForRange(block.range, block.projectKeys, block.projectKeys.length ? "custom" : "all", true, block.config.includeCompleted !== false);
+        const tags = new Set(block.config.tags?.map(tag => tag.toLowerCase()));
+        const keyword = block.config.titleContains?.toLowerCase();
+        const matches = block.config.titleRegex
+            ? await this.matchTitles(block.config.titleRegex, tasks.map(task => task.title || ""))
+            : null;
+        const seen = new Set(rows.manualIds);
+        const filtered = tasks.filter((task, index) => {
+            if (tags.size && !task.tags?.some(tag => tags.has(tag.toLowerCase()))) return false;
+            if (keyword && !task.title?.toLowerCase().includes(keyword)) return false;
+            if (matches && !matches[index]) return false;
+            if (block.config.includeCompleted === false && (task.status === 2 || task.completed)) return false;
+            const id = task.didaId || task.id;
+            if (!id || seen.has(id)) return false;
+            seen.add(id);
+            return true;
+        });
+        const generated = this.formatDidaBlockTasks(filtered, block.range, block.isCallout);
+        return refreshBlockRows(lines, block, generated, rows.keep);
+    }
+
+    // Note content can supply a pathological pattern. Never run it on the editor thread.
+    private async matchTitles(pattern: string, titles: string[]): Promise<boolean[]> {
+        const source = 'onmessage = ({ data }) => { const re = new RegExp(data.pattern, "i"); postMessage(data.titles.map(title => re.test(title))); };';
+        const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+        let worker: Worker | undefined;
+        let timer: number | undefined;
+        try {
+            const matcher = worker = new Worker(url);
+            return await new Promise<boolean[]>((resolve, reject) => {
+                const fail = () => reject(new Error(this.plugin.t("taskNote.regexFailed")));
+                timer = window.setTimeout(fail, 1500);
+                matcher.onerror = fail;
+                matcher.onmessage = event => resolve(event.data);
+                matcher.postMessage({ pattern, titles });
+            });
+        } finally {
+            window.clearTimeout(timer);
+            worker?.terminate();
+            URL.revokeObjectURL(url);
+        }
+    }
+
+    async refreshActiveBlocks() {
+        const file = this.app.workspace.getActiveFile();
+        if (file instanceof TFile && file.extension === "md") await this.syncDidaBlocksInFile(file, undefined, true);
+    }
+
+    async syncDidaBlocksInFile(file: TFile, lineIndex?: number, automatic = false) {
         if (!(file instanceof TFile) || file.extension !== "md") {
             new Notice(this.plugin.t("taskNote.requireMarkdown"));
             return;
         }
-
         try {
-            const content = await this.app.vault.read(file);
-            const endsWithNewline = content.endsWith("\n");
-            let lines = content.split("\n");
-            if (endsWithNewline) lines = lines.slice(0, -1);
-
-            const blocks = parseDidaSyncBlocks(lines, this.plugin.settings.taskNoteSyncTargetBlockHeader);
-            if (blocks.length === 0) {
-                new Notice(this.plugin.t("taskNote.noBlocksInFile"));
+            const editor = this.editorFor(file);
+            const content = editor?.getValue() ?? await this.app.vault.read(file);
+            if (automatic && !content.includes("<!-- didasync:config ")) return;
+            const eol = content.includes("\r\n") ? "\r\n" : "\n";
+            let lines = content.split(eol);
+            const blocks = this.parseBlocks(lines).filter(block =>
+                (!automatic || block.hiddenConfig) && (lineIndex === undefined || block.lineIndex === lineIndex));
+            let synced = 0;
+            for (const block of blocks.reverse()) {
+                if (block.error) continue;
+                lines = await this.populateBlock(lines, block);
+                synced++;
+            }
+            if (!synced) {
+                if (!automatic) new Notice(this.plugin.t(blocks.length ? "taskNote.noBlocksSynced" : "taskNote.noBlocksInFile"));
                 return;
             }
-
-            const replacements: Array<{ lineIndex: number; lines: string[] }> = [];
-            let syncedCount = 0;
-            let skippedCount = 0;
-
-            for (const block of blocks) {
-                if (block.error) {
-                    skippedCount++;
-                    continue;
-                }
-
-                const projectScope = block.projectKeys.length > 0 ? "custom" : "all";
-                const tasks = await this.getTasksForRange(block.range, block.projectKeys, projectScope);
-                replacements.push({
-                    lineIndex: block.lineIndex,
-                    lines: this.formatDidaBlockTasks(tasks, block.range, block.isCallout)
-                });
-                syncedCount++;
+            if (automatic && this.app.workspace.getActiveFile() !== file) return;
+            await this.commitBlockEdit(file, content, lines.join(eol), editor);
+            if (!automatic) {
+                const skipped = blocks.length - synced;
+                new Notice(this.plugin.t("taskNote.blocksSynced", {
+                    count: synced, skipped: skipped ? this.plugin.t("taskNote.blocksSkipped", { count: skipped }) : ""
+                }));
             }
-
-            if (replacements.length === 0) {
-                new Notice(this.plugin.t("taskNote.noBlocksSynced"));
-                return;
-            }
-
-            let nextLines = lines;
-            const blocksByLine = new Map(blocks.map((block) => [block.lineIndex, block]));
-            for (const replacement of replacements.sort((a, b) => b.lineIndex - a.lineIndex)) {
-                const block = blocksByLine.get(replacement.lineIndex);
-                if (!block) continue;
-                nextLines = replaceDidaSyncBlockContent(nextLines, block, replacement.lines);
-            }
-
-            await this.app.vault.modify(file, nextLines.join("\n") + (endsWithNewline ? "\n" : ""));
-            const skippedText = skippedCount > 0 ? this.plugin.t("taskNote.blocksSkipped", { count: skippedCount }) : "";
-            new Notice(this.plugin.t("taskNote.blocksSynced", { count: syncedCount, skipped: skippedText }));
         } catch (e) {
-            console.error(e);
-            new Notice(this.plugin.t("taskNote.blocksSyncFailed", { message: e instanceof Error ? e.message : this.plugin.t("error.unknown") }));
+            if (automatic) console.warn("DidaSync: skipped todo refresh", e);
+            else new Notice(this.plugin.t("taskNote.blocksSyncFailed", { message: e instanceof Error ? e.message : this.plugin.t("error.unknown") }));
         }
     }
 
     async analyzeDidaBlocksInFile(file: TFile | null): Promise<TaskNoteDidaBlockAnalysis | null> {
         if (!(file instanceof TFile) || file.extension !== "md") return null;
 
-        const content = await this.app.vault.read(file);
+        const content = (this.editorFor(file)?.getValue() ?? await this.app.vault.read(file)).replace(/\r\n/g, "\n");
         const lines = content.endsWith("\n")
             ? content.slice(0, -1).split("\n")
             : content.split("\n");
-        const blocks = parseDidaSyncBlocks(lines, this.plugin.settings.taskNoteSyncTargetBlockHeader);
+        const blocks = this.parseBlocks(lines);
         const items = blocks.map((block, blockIndex) => ({
             blockIndex,
+            declaration: lines.slice(block.lineIndex, block.insertIndex).join("\n"),
             lineIndex: block.lineIndex,
             title: lines[block.lineIndex]?.trim() || "",
-            header: this.extractDidaBlockHeader(lines[block.lineIndex] || ""),
+            header: block.hiddenConfig ? lines[block.lineIndex] : this.extractDidaBlockHeader(lines[block.lineIndex] || ""),
             isCallout: block.isCallout,
             config: { ...block.config },
             rangeText: this.formatDidaBlockRange(block.range),
@@ -203,24 +270,37 @@ export class TaskNoteSyncManager {
     async saveDidaBlockConfigInFile(file: TFile, options: SaveDidaBlockConfigOptions): Promise<TaskNoteDidaBlockAnalysis | null> {
         if (!(file instanceof TFile) || file.extension !== "md") return null;
 
-        const content = await this.app.vault.read(file);
-        const endsWithNewline = content.endsWith("\n");
-        let lines = content.length > 0 ? content.split("\n") : [];
-        if (endsWithNewline) lines = lines.slice(0, -1);
-
-        const blocks = parseDidaSyncBlocks(lines, this.plugin.settings.taskNoteSyncTargetBlockHeader);
-        const header = (options.header || this.plugin.settings.taskNoteSyncTargetBlockHeader || "> [!didasync]").trim();
-
-        if (typeof options.blockIndex === "number" && options.blockIndex >= 0 && options.blockIndex < blocks.length) {
-            lines = replaceDidaSyncBlockDeclaration(lines, blocks[options.blockIndex], header, options.config);
+        const editor = this.editorFor(file);
+        const content = editor?.getValue() ?? await this.app.vault.read(file);
+        const eol = content.includes("\r\n") ? "\r\n" : "\n";
+        let lines = content.split(eol);
+        const blocks = this.parseBlocks(lines);
+        const header = options.header.trim() || "> [!todo]";
+        const old = options.blockIndex === undefined ? undefined : blocks[options.blockIndex];
+        const position = options.insertLine ?? editor?.getCursor().line;
+        let index = position === undefined ? lines.length : Math.min(position, lines.length);
+        if (options.blockIndex !== undefined) {
+            if (!old || (options.expectedDeclaration && lines.slice(old.lineIndex, old.insertIndex).join("\n") !== options.expectedDeclaration)) {
+                throw new Error(this.plugin.t("taskNote.changed"));
+            }
+            index = old.lineIndex;
+            lines = replaceDidaSyncBlockDeclaration(lines, old, header, options.config);
         } else {
-            lines = insertDidaSyncBlock(lines, lines.length, {
-                header,
-                config: options.config
-            });
+            const parent = blocks.find(b => b.lineIndex <= index && index < b.endIndex);
+            if (parent) index = parent.endIndex;
+            if (index > 0 && lines[index - 1].trim()) lines.splice(index++, 0, "");
+            if (index === lines.length || lines[index].trim()) lines.splice(index, 0, "");
+            lines = insertDidaSyncBlock(lines, index, { header, config: options.config });
         }
-
-        await this.app.vault.modify(file, lines.join("\n") + (endsWithNewline ? "\n" : ""));
+        const block = this.parseBlocks(lines).find(b => b.lineIndex === index);
+        if (!block || block.error) throw new Error(this.plugin.t("taskNote.invalidBlock"));
+        const rows = old ? collectBlockRows(content.split(eol), old) : undefined;
+        lines = await this.populateBlock(lines, block, rows);
+        await this.commitBlockEdit(file, content, lines.join(eol), editor);
+        if (editor && !old) {
+            const inserted = this.parseBlocks(lines).find(b => b.lineIndex === index);
+            if (inserted) editor.setCursor({ line: inserted.endIndex, ch: 0 });
+        }
         return await this.analyzeDidaBlocksInFile(file);
     }
 
@@ -231,17 +311,20 @@ export class TaskNoteSyncManager {
         return await this.ensureMarkdownFile(path, this.buildInitialContent(options.range));
     }
 
-    async getTasksForRange(range: TaskNoteSyncRange, projectKeys: string[] = [], projectScope: "all" | "visible" | "custom" = "all"): Promise<DidaTask[]> {
+    async getTasksForRange(range: DidaSyncBlockRange, projectKeys: string[] = [], projectScope: "all" | "visible" | "custom" = "all", requireComplete = false, includeCompleted = true): Promise<DidaTask[]> {
         const shouldFilterProjects = projectScope !== "all";
         const normalizedProjectKeys = Array.isArray(projectKeys) ? projectKeys.filter(Boolean) : [];
         if (shouldFilterProjects && normalizedProjectKeys.length === 0) return [];
 
         if (this.plugin.settings.taskNoteSyncUseRemoteQuery && this.plugin.settings.accessToken) {
             try {
-                const start = this.parseDateOnly(range.startDate);
-                start.setHours(0, 0, 0, 0);
-                const end = this.parseDateOnly(range.endDate);
-                end.setHours(23, 59, 59, 999);
+                const dates: { startDate?: string; endDate?: string } = {};
+                if (range.type !== "all") {
+                    const end = this.parseDateOnly(range.endDate);
+                    end.setHours(23, 59, 59, 999);
+                    dates.startDate = this.plugin.formatDidaDateTime(this.parseDateOnly(range.startDate));
+                    dates.endDate = this.plugin.formatDidaDateTime(end);
+                }
                 const projectIds = shouldFilterProjects
                     ? normalizedProjectKeys
                         .filter((key) => key.startsWith("id:"))
@@ -250,18 +333,22 @@ export class TaskNoteSyncManager {
                     : [];
                 const remoteTasks = await this.plugin.apiClient.filterTasks({
                     projectIds,
-                    startDate: this.plugin.formatDidaDateTime(start),
-                    endDate: this.plugin.formatDidaDateTime(end),
-                    status: [0, 2]
+                    ...dates,
+                    status: includeCompleted && range.type !== "all" ? [0, 2] : [0]
                 });
+                // A full filter page may be truncated. Never replace a block with a partial result.
+                if (requireComplete && remoteTasks?.length >= 200) throw new Error(this.plugin.t("taskNote.narrowFilter"));
+                if (requireComplete && !Array.isArray(remoteTasks)) throw new Error(this.plugin.t("taskNote.invalidResponse"));
                 const normalized = Array.isArray(remoteTasks)
                     ? remoteTasks.map((task) => this.plugin.normalizeRemoteTask(task))
                     : [];
+                if (requireComplete) return this.selectTasksForRange(normalized, range, normalizedProjectKeys, shouldFilterProjects);
                 const remoteIds = new Set(normalized.flatMap((task) => [task.id, task.didaId].filter(Boolean)));
                 const localPending = (this.plugin.settings.tasks || [])
                     .filter((task) => task.status !== 2 && !remoteIds.has(task.id) && !remoteIds.has(task.didaId));
                 return this.selectTasksForRange([...normalized, ...localPending], range, normalizedProjectKeys, shouldFilterProjects);
             } catch (e) {
+                if (requireComplete) throw e;
                 console.error(e);
                 new Notice(this.plugin.t("taskNote.remoteQueryFailed"));
             }
@@ -393,7 +480,8 @@ export class TaskNoteSyncManager {
     }
 
     parseExistingTaskBlock(lines: string[], headerPattern: string): ParsedTaskBlock {
-        const headerIndex = lines.findIndex(line => line.trim().startsWith(headerPattern.trim()));
+        const managed = new Set(this.parseBlocks(lines).map(block => block.lineIndex));
+        const headerIndex = lines.findIndex((line, i) => !managed.has(i) && line.trim().startsWith(headerPattern.trim()));
         if (headerIndex === -1) {
             return {
                 hasHeader: false,
@@ -417,7 +505,7 @@ export class TaskNoteSyncManager {
         for (let i = headerIndex + 1; i < lines.length; i++) {
             const line = lines[i];
             const trimmed = line.trim();
-            if (this.isBlockBoundary(trimmed, headerPattern)) break;
+            if (managed.has(i) || this.isBlockBoundary(trimmed, headerPattern)) break;
 
             const dateGroup = this.extractDateGroup(trimmed);
             if (dateGroup) {
@@ -533,13 +621,14 @@ export class TaskNoteSyncManager {
         return { type, startDate: this.formatDateOnly(start), endDate: this.formatDateOnly(end) };
     }
 
-    selectTasksForRange(tasks: DidaTask[], range: TaskNoteSyncRange, projectKeys: string[] = [], shouldFilterProjects = false): DidaTask[] {
-        const start = this.parseDateOnly(range.startDate).getTime();
-        const end = this.parseDateOnly(range.endDate).getTime();
+    selectTasksForRange(tasks: DidaTask[], range: DidaSyncBlockRange, projectKeys: string[] = [], shouldFilterProjects = false): DidaTask[] {
+        const start = range.type === "all" ? null : this.parseDateOnly(range.startDate).getTime();
+        const end = range.type === "all" ? null : this.parseDateOnly(range.endDate).getTime();
         return tasks
             .filter(task => {
                 if (shouldFilterProjects && !this.matchesProjectFilter(task, projectKeys)) return false;
                 const taskDate = this.getTaskLocalDate(task);
+                if (start === null || end === null) return task.status !== 2 && !task.completed;
                 if (!taskDate) return false;
                 const time = this.parseDateOnly(taskDate).getTime();
                 return time >= start && time <= end;
@@ -639,14 +728,16 @@ export class TaskNoteSyncManager {
         });
     }
 
-    formatDidaBlockTasks(tasks: DidaTask[], range: TaskNoteSyncRange, isCallout: boolean): string[] {
+    formatDidaBlockTasks(tasks: DidaTask[], range: DidaSyncBlockRange, isCallout: boolean): string[] {
         const taskPrefix = isCallout ? "> - " : "- ";
-        if (tasks.length === 0) return [isCallout ? quoteCalloutLine(this.plugin.t("taskNote.noPendingTaskCheckbox")) : this.plugin.t("taskNote.noPendingTaskCheckbox")];
+        if (!tasks.length) return [];
+        if (range.type === "all") return tasks.map(task => formatTaskLineFromTask(task, "", isCallout ? "> " : "", this.plugin.t("common.untitledTask")));
         if (range.startDate === range.endDate) return this.formatTasks(tasks, range.startDate, taskPrefix);
         return this.formatGroupedTasks(tasks, taskPrefix, isCallout);
     }
 
-    formatDidaBlockRange(range: TaskNoteSyncRange): string {
+    formatDidaBlockRange(range: DidaSyncBlockRange): string {
+        if (range.type === "all") return this.plugin.t("taskNote.allPending");
         return range.startDate === range.endDate
             ? range.startDate
             : `${range.startDate} ~ ${range.endDate}`;

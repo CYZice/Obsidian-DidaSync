@@ -59,7 +59,7 @@ async function run() {
             }
         },
         metadataCache: { getFileCache: () => ({ frontmatter: {} }) },
-        workspace: { getLeaf: () => ({ openFile: async () => { } }) }
+        workspace: { getActiveFile: () => file, getLeaf: () => ({ openFile: async () => { } }) }
     };
     const plugin = {
         t(key: MessageKey, params?: MessageParams) { return translate("zh", key, params); },
@@ -80,7 +80,7 @@ async function run() {
         getProjectFilterKeyAliases(id: string, name: string) { return [`id:${id}`, `name:${name}`]; },
         formatDidaDateTime(date: Date) { return date.toISOString(); },
         normalizeRemoteTask(task: any) { return task; },
-        apiClient: { filterTasks: async () => [] }
+        apiClient: { filterTasks: async (_filters: any): Promise<any[]> => [] }
     };
     const manager = new TaskNoteSyncManager(app as any, plugin as any);
 
@@ -124,6 +124,35 @@ async function run() {
     assert.match(syncedBlock, /<!-- didasync:start -->/);
     assert.match(syncedBlock, /Beta/);
 
+    const manual = "> - [ ] Pinned [Dida](obsidian://dida-task?didaId=r2)";
+    const legacy = '> [!todo] {"range":"2026-06-26"}';
+    vaultData.set(file.path, [
+        "# Review", "", "> [!todo] Notes", '> <!-- didasync:config {"range":"2026-06-25"} -->',
+        "> <!-- didasync:start -->", "> <!-- didasync:generated r2 -->",
+        "> - [ ] Beta [Dida](obsidian://dida-task?didaId=r2)",
+        "> - [ ] Local", "> My comment", "> <!-- didasync:end -->", manual, "", legacy, ""
+    ].join("\r\n"));
+    await manager.syncDidaBlocksInFile(file, undefined, true);
+    const refreshed = vaultData.get(file.path)!;
+    assert.equal(refreshed.match(/didaId=r2/g)?.length, 1);
+    assert.ok(refreshed.includes("> - [ ] Local\r\n> My comment\r\n" + manual));
+    assert.ok(refreshed.endsWith(legacy + "\r\n"));
+    assert.ok(!refreshed.includes("Gamma"));
+    await manager.syncDidaBlocksInFile(file, undefined, true);
+    assert.equal(vaultData.get(file.path), refreshed);
+    await manager.syncDidaBlocksInFile(file, refreshed.split("\r\n").indexOf(legacy));
+    assert.ok(vaultData.get(file.path)!.includes("Gamma"));
+    assert.ok(vaultData.get(file.path)!.includes(legacy));
+    await manager.saveDidaBlockConfigInFile(file, {
+        blockIndex: 1, header: "> [!todo] Migrated",
+        config: { range: "2026-06-24", projects: [] }
+    });
+    const migrated = vaultData.get(file.path)!;
+    assert.ok(migrated.includes("> [!todo] Migrated\r\n> <!-- didasync:config"));
+    assert.ok(migrated.includes("Alpha") && !migrated.includes("Gamma"));
+    assert.ok(migrated.includes(manual));
+    assert.equal(manager.parseExistingTaskBlock(migrated.split("\r\n"), "> [!todo]").hasHeader, false);
+
     let remoteFilters: any = null;
     plugin.settings.accessToken = "token";
     plugin.settings.taskNoteSyncUseRemoteQuery = true;
@@ -137,6 +166,45 @@ async function run() {
     assert.deepEqual(remoteFilters.status, [0, 2]);
     assert.deepEqual(remoteSelected.map((task: any) => task.title), ["Beta", "Remote completed"]);
 
+    vaultData.set(file.path, "Intro\n\nAfter");
+    await manager.saveDidaBlockConfigInFile(file, {
+        insertLine: 1, header: "> [!todo] Report",
+        config: { range: "2026-06-25", projects: [], includeCompleted: false }
+    });
+    const report = vaultData.get(file.path)!;
+    assert.ok(report.startsWith("Intro\n\n> [!todo] Report"));
+    assert.ok(report.endsWith("\n\nAfter"));
+    assert.deepEqual(remoteFilters.status, [0]);
+    assert.ok(!report.includes("Beta") && !report.includes("Remote completed"));
+    plugin.apiClient.filterTasks = async () => {
+        vaultData.set(file.path, report + "\nImportant edit");
+        return [{ id: "r2", title: "Changed", status: 0, dueDate: "2026-06-25T09:00:00+0800" }];
+    };
+    await manager.syncDidaBlocksInFile(file);
+    assert.equal(vaultData.get(file.path), report + "\nImportant edit");
+    plugin.apiClient.filterTasks = async () => { throw new Error("offline"); };
+    await manager.syncDidaBlocksInFile(file);
+    assert.equal(vaultData.get(file.path), report + "\nImportant edit");
+    assert.ok(notices[notices.length - 1]?.includes("offline"));
+
+    const open = { id: "open", title: "Review [A]", tags: ["Study"], status: 0, projectId: "p1" };
+    plugin.apiClient.filterTasks = async filters => {
+        remoteFilters = filters;
+        return [open, { ...open, id: "other", projectId: "p2" }, { ...open, id: "wrong", tags: ["Else"] },
+            { ...open, id: "title", title: "Review A" }, { ...open, id: "done", status: 2 }];
+    };
+    vaultData.set(file.path, "");
+    await manager.saveDidaBlockConfigInFile(file, {
+        insertLine: 0, header: "> [!todo] Project",
+        config: { range: "all", projects: ["id:p1"], tags: ["work", "study"], titleContains: "[a]" }
+    });
+    assert.deepEqual(remoteFilters, { projectIds: ["p1"], status: [0] });
+    const project = vaultData.get(file.path)!;
+    assert.ok(project.includes("didasync:generated open -->"));
+    assert.ok(!project.includes("📅") && !project.includes("⚪"));
+    plugin.apiClient.filterTasks = async () => Array(200).fill(open);
+    await manager.syncDidaBlocksInFile(file);
+    assert.equal(vaultData.get(file.path), project);
     console.log("TaskNoteSyncManager tests passed");
 }
 

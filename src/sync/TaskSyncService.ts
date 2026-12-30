@@ -614,6 +614,7 @@ export class TaskSyncService {
                 outcome === "success" ? this.plugin.t("status.syncDone") : outcome === "partial" ? this.plugin.t("status.partialFailure") : this.plugin.t("notice.syncFailedShort")
             );
             this.plugin.updateStatusBar(outcome === "success" ? this.plugin.t("status.connected") : outcome === "partial" ? this.plugin.t("status.partialFailure") : this.plugin.t("notice.syncFailedShort"));
+            if (outcome === "success") void this.plugin.taskNoteSyncManager?.refreshActiveBlocks();
             return result;
         } catch (error: any) {
             const message = error?.message || String(error);
@@ -811,6 +812,10 @@ export class TaskSyncService {
                         }
                         if (remote.reminders !== undefined && JSON.stringify(remote.reminders) !== JSON.stringify(local.reminders)) {
                             local.reminders = remote.reminders;
+                            changed = true;
+                        }
+                        if (Array.isArray(remote.tags) && JSON.stringify(remote.tags) !== JSON.stringify(local.tags || [])) {
+                            local.tags = remote.tags.slice();
                             changed = true;
                         }
                         if (remote.repeatFlag !== undefined && remote.repeatFlag !== local.repeatFlag) {
@@ -1362,6 +1367,7 @@ export class TaskSyncService {
             etag: task.etag || null,
             isAllDay: task.isAllDay || false,
             kind: task.kind || "TEXT",
+            tags: Array.isArray(task.tags) ? task.tags.slice() : [],
             reminders: task.reminders || [],
             repeatFlag: task.repeatFlag || null,
             priority: task.priority || 0,

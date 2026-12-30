@@ -742,44 +742,6 @@
     margin: 10px 0;
 }
 
-.dida-task-note-block-status {
-    line-height: 1.5;
-}
-
-.dida-task-note-block-editor {
-    margin: 14px 0;
-    padding: 12px 14px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 8px;
-    background: var(--background-secondary);
-}
-
-.dida-task-note-config-preview {
-    margin: 10px 0;
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--background-primary);
-    color: var(--text-muted);
-    font-family: var(--font-monospace);
-    font-size: 12px;
-    line-height: 1.5;
-    word-break: break-all;
-}
-
-.dida-task-note-block-list {
-    margin: 12px 0;
-}
-
-.dida-task-note-block-row {
-    padding: 8px 0;
-    border-top: 1px solid var(--background-modifier-border);
-    line-height: 1.45;
-}
-
-.dida-task-note-block-row:first-child {
-    border-top: 0;
-}
-
 .dida-task-note-sync-modal-shell {
     width: min(780px, 92vw);
 }
@@ -794,58 +756,66 @@
     margin: 0 0 2px;
 }
 
-.dida-task-note-legacy-mode {
-    display: none;
+.dida-task-note-sync-modal-shell:has(.dida-task-note-block-editor) {
+    width: min(440px, 92vw);
 }
 
-.dida-task-note-mode-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
-    width: fit-content;
-    min-width: min(360px, 100%);
-    padding: 4px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 10px;
-    background: var(--background-secondary);
-}
-
-.dida-task-note-mode-tab {
+.dida-todo-target {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
-    padding: 7px 16px;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    cursor: pointer;
     color: var(--text-muted);
-    transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+    font-size: var(--font-ui-small);
 }
 
-.dida-task-note-mode-tab:hover {
+.dida-todo-target span:last-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.dida-todo-target svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+}
+
+.dida-task-note-sync-modal .dida-calendar-buttons {
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dida-priority-menu-icon.dida-todo-flag {
+    margin: 0;
+    vertical-align: text-bottom;
+}
+
+.dida-todo-actions {
+    display: inline-flex;
+    gap: 2px;
+    margin-inline-start: auto;
+    vertical-align: middle;
+}
+
+.cm-callout .dida-todo-actions {
+    margin-inline-end: 30px;
+}
+
+.dida-todo-actions .clickable-icon {
+    color: var(--text-muted);
+    padding: 3px 5px;
+    height: auto;
+    box-shadow: none;
+    background: transparent;
+}
+
+.dida-todo-actions .clickable-icon:hover {
     color: var(--text-normal);
-    background: var(--background-primary);
+    background: var(--background-modifier-hover);
 }
 
-.dida-task-note-mode-tab.is-active {
-    color: var(--text-normal);
-    background: var(--background-primary);
-    border-color: color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--interactive-accent) 20%, transparent);
-}
-
-.dida-task-note-mode-tab-label {
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1.2;
-    text-align: center;
-}
-
-.dida-task-note-mode-tab-desc {
-    display: none;
-}
-
-.dida-task-note-summary-panel,
-.dida-task-note-block-status,
-.dida-task-note-config-preview {
+.dida-task-note-summary-panel {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
@@ -855,13 +825,6 @@
     border-radius: 8px;
     background: var(--background-secondary);
     color: var(--text-normal);
-}
-
-.dida-task-note-summary-panel>div:not(.dida-task-note-summary-item),
-.dida-task-note-block-status>div:not(.dida-task-note-summary-item),
-.dida-task-note-config-preview>div:not(.dida-task-note-summary-item),
-.dida-task-note-block-row>div:not(.dida-task-note-block-row-main):not(.dida-task-note-block-row-meta) {
-    display: none;
 }
 
 .dida-task-note-summary-item {
@@ -894,114 +857,244 @@
     font-weight: 500;
 }
 
-.dida-task-note-summary-item--error {
-    border-color: color-mix(in srgb, var(--text-error) 55%, var(--background-modifier-border));
+.dida-block-heading {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding-inline-end: 20px;
 }
 
-.dida-task-note-summary-item--error .dida-task-note-summary-value {
-    color: var(--text-error);
+.dida-block-heading h3 {
+    flex-shrink: 0;
+    font-size: var(--font-ui-large);
+    font-weight: var(--font-semibold);
 }
 
 .dida-task-note-block-editor {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    margin: 8px 0;
-    padding: 8px 12px;
-}
-
-.dida-task-note-block-editor .setting-item {
-    padding: 7px 0;
-    min-height: 0;
-}
-
-.dida-task-note-config-preview {
-    align-items: center;
-    font-family: inherit;
-    font-size: inherit;
-    word-break: normal;
-}
-
-.dida-task-note-block-list {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    margin: 6px 0;
-}
-
-.dida-task-note-block-row {
+    --label-width: 8em;
     display: grid;
-    grid-template-columns: minmax(180px, 1fr) minmax(0, 1.4fr);
-    gap: 8px;
-    padding: 7px 8px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 7px;
-    background: var(--background-primary);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    margin: 8px 0;
+    font-size: var(--font-ui-small);
 }
 
-.dida-task-note-block-row.has-error {
-    border-color: color-mix(in srgb, var(--text-error) 40%, var(--background-modifier-border));
+.dida-task-note-sync-modal-shell .dida-task-note-block-editor .setting-item,
+.dida-block-lists summary,
+.dida-block-tag-row {
+    display: grid;
+    grid-template-columns: var(--label-width) minmax(0, 1fr);
+    align-items: center;
+    padding: 0;
+    margin: 0;
+    gap: 0;
+    border: 0;
+    min-height: 32px;
 }
 
-.dida-task-note-block-row-main {
+.dida-task-note-sync-modal-shell .dida-task-note-block-editor .setting-item {
+    padding: 0 !important;
+    border-top: none !important;
+}
+
+.dida-task-note-block-editor .setting-item-info {
+    margin: 0;
+}
+
+.dida-task-note-block-editor .setting-item-name,
+.dida-block-lists summary,
+.dida-block-tag-row > label {
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.dida-task-note-block-editor .setting-item-control :is(input[type="text"], select:not(.is-measuring)),
+.dida-block-lists summary > span:last-child,
+.dida-block-dates input,
+.dida-block-tag-field {
+    width: 100%;
     min-width: 0;
+    min-height: 32px;
+    font-size: var(--font-ui-small);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--input-radius);
+    background-color: var(--background-modifier-form-field);
+    box-shadow: none;
+    color: var(--text-normal);
 }
 
-.dida-task-note-block-row-title {
+.dida-block-dates,
+.dida-block-choices {
+    margin-inline-start: var(--label-width);
+    margin-top: -4px;
+}
+
+.dida-block-dates {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    color: var(--text-muted);
+}
+
+.dida-block-dates input {
+    flex: 1 1 0;
+    padding: 0 6px;
+}
+
+.dida-block-lists summary,
+.dida-block-filters summary,
+.dida-block-choices label {
+    cursor: pointer;
+}
+
+.dida-block-lists summary > span:last-child {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-width: 0;
+    justify-content: space-between;
+    padding: 0 8px;
+    gap: 4px;
 }
 
-.dida-task-note-block-row-index {
-    flex: 0 0 auto;
-    padding: 2px 6px;
-    border-radius: 999px;
-    background: var(--background-secondary);
-    color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 700;
-}
-
-.dida-task-note-block-row-name {
-    min-width: 0;
+.dida-block-lists summary span span:first-child,
+.dida-block-filters summary {
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text-normal);
-    font-size: 13px;
-    font-weight: 700;
 }
 
-.dida-task-note-block-row-line {
-    margin-top: 3px;
+.dida-block-lists summary svg {
+    display: block;
     color: var(--text-muted);
-    font-size: 11px;
+    --icon-size: 14px;
 }
 
-.dida-task-note-block-row-meta {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
+.dida-block-lists[open] summary svg {
+    transform: rotate(180deg);
 }
 
-.dida-task-note-block-row-meta .dida-task-note-summary-item--error {
-    grid-column: 1 / -1;
+.dida-block-choices {
+    max-height: 155px;
+    overflow-y: auto;
+    margin-top: 4px;
+    background: var(--background-secondary);
+    border-radius: var(--input-radius);
 }
 
-@media (max-width: 700px) {
-    .dida-task-note-mode-tabs,
-    .dida-task-note-summary-panel,
-    .dida-task-note-block-status,
-    .dida-task-note-config-preview,
-    .dida-task-note-block-row,
-    .dida-task-note-block-row-meta {
-        grid-template-columns: 1fr;
+.dida-block-choices label {
+    display: flex;
+    align-items: center;
+    padding: 4px 8px;
+    gap: 8px;
+    min-height: 32px;
+    overflow-wrap: anywhere;
+}
+
+.dida-block-choices label:hover,
+.dida-block-tags button:hover {
+    background: var(--background-modifier-hover);
+}
+
+.dida-block-filters summary {
+    padding: 6px 0;
+    color: var(--text-muted);
+}
+
+.dida-block-tag-row {
+    margin: 4px 0 10px;
+    align-items: start;
+}
+
+.dida-block-tag-row > label {
+    line-height: 32px;
+}
+
+.dida-block-tag-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 5px;
+    cursor: text;
+}
+
+.dida-block-tag-field:focus-within,
+.dida-task-note-block-editor .setting-item-control input[type="text"]:focus,
+.dida-block-dates input:focus {
+    border-color: var(--background-modifier-border-focus);
+    box-shadow: 0 0 0 1px var(--background-modifier-border-focus);
+}
+
+.dida-block-tag-field input[type="search"] {
+    flex: 1 1 5em;
+    min-width: 0;
+    height: 24px;
+    padding: 0 3px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+.dida-block-selected {
+    display: contents;
+}
+
+.dida-block-selected button span {
+    display: flex;
+    --icon-size: 13px;
+}
+
+.dida-block-tags:not(:empty) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 90px;
+    overflow-y: auto;
+    margin-top: 5px;
+}
+
+.dida-block-selected button,
+.dida-block-tags button {
+    height: auto;
+    min-height: 24px;
+    gap: 4px;
+    max-width: 100%;
+    padding: 3px 7px;
+    border-radius: 5px;
+    box-shadow: none;
+    background: var(--background-secondary);
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+.dida-block-selected button {
+    background: color-mix(in srgb, var(--interactive-accent) 13%, var(--background-primary));
+    color: var(--text-normal);
+}
+
+.dida-task-note-sync-modal:has(.dida-block-heading) .dida-calendar-buttons button {
+    min-height: 32px;
+    border-radius: var(--button-radius);
+    box-shadow: none;
+}
+
+.dida-task-note-sync-modal:has(.dida-block-heading) .mod-cta {
+    background: var(--interactive-accent);
+}
+
+@media (max-width: 460px) {
+    .dida-task-note-block-editor {
+        --label-width: 6.5em;
     }
 
-    .dida-task-note-mode-tabs {
-        width: 100%;
+    .dida-block-dates:has(span) {
+        margin-inline-start: 0;
+    }
+
+    .dida-block-choices label,
+    .dida-block-tags button {
+        min-height: 32px;
     }
 }
 

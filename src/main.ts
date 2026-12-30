@@ -3,6 +3,7 @@ import { COMPLETION_SOUND_DATA_URI } from "./completion-sound";
 import { localizedProjectName, MessageKey, MessageParams, ResolvedLanguage, resolveUiLanguage, translate } from './i18n';
 import { DidaApiClient } from './api/DidaApiClient';
 import { RRuleParser } from './core/RRuleParser';
+import { addTodoPreviewActions, createTodoBlockExtension } from './editor/TodoBlockExtension';
 import { createNativeTaskActionExtension } from './editor/NativeTaskActionExtension';
 import { TaskNoteSyncManager } from './managers/TaskNoteSyncManager';
 import { NativeTaskSyncManager } from './managers/NativeTaskSyncManager';
@@ -154,6 +155,8 @@ export default class DidaSyncPlugin extends Plugin {
         this.syncManager.attachUnifiedSyncEngine(this.unifiedSyncEngine);
         this.repeatTaskManager = new RepeatTaskManager(this);
         this.taskNoteSyncManager = new TaskNoteSyncManager(this.app, this);
+        this.registerEditorExtension(createTodoBlockExtension(this));
+        this.registerMarkdownPostProcessor((el, ctx) => addTodoPreviewActions(this, el, ctx));
         this.registerEditorExtension(createNativeTaskActionExtension(lineNumber => {
             const view = this.app.workspace.getActiveViewOfType(MarkdownView);
             const editor = view?.editor;
@@ -219,6 +222,12 @@ export default class DidaSyncPlugin extends Plugin {
             callback: () => {
                 this.showTaskNoteSyncModal();
             }
+        });
+
+        this.addCommand({
+            id: 'create-task-summary-note',
+            name: this.t('taskNote.summaryAction'),
+            callback: () => new TaskNoteSyncModal(this.app, this, null, { mode: "note" }).open()
         });
 
         this.addCommand({
@@ -1600,6 +1609,10 @@ export default class DidaSyncPlugin extends Plugin {
                     .setIcon("list-plus")
                     .onClick(() => this.showTaskNoteSyncModal(file));
             });
+            if (editor.getValue().includes("didasync:")) {
+                menu.addItem(item => item.setTitle(this.t("taskNote.submitBlocks"))
+                    .setIcon("refresh-cw").onClick(() => this.taskNoteSyncManager.syncDidaBlocksInFile(file)));
+            }
         }));
     }
 

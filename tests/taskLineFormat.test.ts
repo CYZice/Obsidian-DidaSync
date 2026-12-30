@@ -125,12 +125,13 @@ const didaId = "6a24462bc500bf31a90ce7dd";
 }
 
 {
+    assert.equal(parseTaskLine("- [ ] 旧版 ⚪")?.title, "旧版");
     const updated = formatTaskLine("- [ ] 只设置日期", {
         startDate: "2026-06-10T00:00:00+0800",
         dueDate: "2026-06-10T00:00:00+0800",
         isAllDay: true
     });
-    assert.equal(updated, "- [ ] 只设置日期 📅 2026-06-10 ⚪");
+    assert.equal(updated, "- [ ] 只设置日期 📅 2026-06-10");
 }
 
 {
@@ -138,7 +139,7 @@ const didaId = "6a24462bc500bf31a90ce7dd";
         didaId: null,
         disconnected: true
     });
-    assert.equal(disconnected, "- [ ] 已删除任务 ⚪ 🗑️");
+    assert.equal(disconnected, "- [ ] 已删除任务 🗑️");
     const parsed = parseTaskLine(disconnected);
     assert.equal(parsed?.title, "已删除任务");
     assert.equal(parsed?.didaId, null);

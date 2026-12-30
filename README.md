@@ -61,7 +61,7 @@ A task sync plugin for Obsidian that brings your Dida365 or TickTick tasks into 
 | 🗓️ **Multi-view Task Management** | Use sidebar, time block, timeline, and Pomodoro views for planning, execution, and review. |
 | 🌲 **Task Structure Management** | Organize tasks with nested subtasks, drag reordering, drag-to-parent nesting, and cross-project moves. |
 | ✅ **Completed Task Review** | View completed tasks by time range to support reviews, reporting, and summaries. |
-| 📝 **Note Integration** | Drag tasks into Markdown, sync tasks into notes, and jump back from note links to the related task. |
+| 📝 **Note Integration** | Drag tasks into Markdown or choose **Insert to-do block** in the editor context menu to filter tasks by date, list, tag, or title. [How it works](./docs/USER_GUIDE_EN.md#write-tasks-to-notes) |
 | 🤖 **MCP / AI Integration** | Optionally expose a local MCP service so AI tools can read, create, update, and schedule tasks. |
 
 ## Quick Start
@@ -92,24 +92,15 @@ For the full English walkthrough, see the [User Guide](./docs/USER_GUIDE_EN.md).
 
 Organize complex task structures more naturally inside Obsidian and sync the result back to Dida365 or TickTick.
 
-### 3. Sync Tasks To Notes
+### 3. Insert a to-do block
 
-1. Open **Settings -> DidaSync -> Sync Settings -> Task Note Sync Settings**.
-2. Set the target block, note folder, week start day, and whether to query remote tasks before writing.
-3. Open the command palette and run `Sync tasks to note`.
-4. Choose a day, week, month, year, or custom date range.
-5. DidaSync writes the matching tasks into the range note, or creates a fresh note when "Always create a new note" is enabled.
+Right-click in a Markdown note and choose **Insert to-do block**, or run the command from the command palette. For a project, choose **All open tasks (any date)** and a list. Expand **Tags and keywords** to narrow the results. Use the gear on the block to edit the filter, or drag a task into the block to keep it there even when the filter changes.
+
+For a separate daily, weekly, monthly, yearly, or custom summary, choose **DidaSync: Create summary note** from the command palette. Configure the destination folder and path patterns in **Settings → DidaSync → Sync**.
 
 ![Settings for writing tasks to notes](./assets/readme/en/note-settings.png)
 
-You can also define a block-based sync view inside any working note. The default block header can be `> [!didasync]`, or the custom header configured in sync settings:
-
-```md
-> [!didasync] {"range":"2026-01-01~2026-12-31","projects":["project1","id:abc123"]}
-> [!todo] {"range":"2026-01-01~2026-12-31","projects":["project1"]}
-```
-
-When you open the `Sync tasks to note` modal, it automatically switches to "sync current file block" mode if the current file already contains a didasync block. In that mode, you can insert a new sync block or update an existing one with the date picker and project selector instead of editing JSON manually. The file block remains the source of truth during execution. The current version supports `range` and `projects`; `range` accepts `YYYY-MM-DD` or `YYYY-MM-DD~YYYY-MM-DD`, and `projects` accepts either a project name or `id:<projectId>`. Tag and title matching are not supported yet.
+Legacy inline configurations still support manual refresh. Editing and saving one moves the filter into a hidden comment.
 
 ### Browse The Monthly And Yearly Calendars
 

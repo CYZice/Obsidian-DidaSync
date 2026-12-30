@@ -397,6 +397,16 @@ async function run() {
     const { LocalDeletionTracker } = require("../src/sync/LocalDeletionTracker");
     const tracker = new LocalDeletionTracker(trackerEnv.app as any, trackerRuntime.plugin as any);
     trackerRuntime.plugin.settings.tasks = [{ id: "local-task", didaId: "remote-task", title: "Linked Task", projectId: "p1", status: 0 }];
+    const rolling = await trackerEnv.app.vault.create("Today.md", [
+        "> [!todo] Today", '> <!-- didasync:config {"range":"today"} -->',
+        "> <!-- didasync:start -->", "> <!-- didasync:generated remote-task -->",
+        "> - [ ] Linked Task [Dida](obsidian://dida-task?didaId=remote-task)", "> <!-- didasync:end -->"
+    ].join("\n"));
+    await tracker.scan();
+    assert.equal(trackerRuntime.plugin.settings.nativeTaskLinkIndex["remote-task"], undefined);
+    await trackerEnv.app.vault.modify(rolling, "> [!todo] Today\n");
+    await tracker.scan();
+    assert.equal(tracker.list().length, 0);
     const linkedFile = await trackerEnv.app.vault.create("Tasks.md", "- [ ] Linked Task [🔗Dida](obsidian://dida-task?didaId=remote-task)\n");
     await tracker.scan();
     assert.equal(trackerRuntime.plugin.settings.nativeTaskLinkIndex["remote-task"].path, "Tasks.md");

@@ -1,4 +1,4 @@
-import { TaskNoteSyncRangeType } from "./taskNotePath";
+import { formatDateOnly, getTaskNoteWeekRange, TaskNoteSyncRangeType } from "./taskNotePath";
 
 export const DIDASYNC_BLOCK_START_MARKER = "<!-- didasync:start -->";
 export const DIDASYNC_BLOCK_END_MARKER = "<!-- didasync:end -->";
@@ -6,6 +6,10 @@ export const DIDASYNC_BLOCK_END_MARKER = "<!-- didasync:end -->";
 export interface DidaSyncBlockConfig {
     range: string;
     projects: string[];
+    includeCompleted?: boolean;
+    tags?: string[];
+    titleContains?: string;
+    titleRegex?: string;
 }
 
 export interface DidaSyncBlockWriteOptions {
@@ -15,7 +19,7 @@ export interface DidaSyncBlockWriteOptions {
 }
 
 export interface DidaSyncBlockRange {
-    type: TaskNoteSyncRangeType;
+    type: TaskNoteSyncRangeType | "all";
     startDate: string;
     endDate: string;
 }
@@ -29,31 +33,119 @@ export interface ParsedDidaSyncBlock {
     startMarkerIndex: number;
     endMarkerIndex: number;
     insertIndex: number;
+    endIndex: number;
+    hiddenConfig: boolean;
     error?: string;
 }
 
-export function parseDidaSyncBlocks(lines: string[], targetHeader?: string): ParsedDidaSyncBlock[] {
+function hiddenConfig(lines: string[], i: number): string | undefined {
+    const header = lines[i]?.trim();
+    if (!header || /^(?:> ?)?<!--/.test(header)) return;
+    const next = lines[i + 1] || "";
+    if (header.startsWith(">") !== next.startsWith(">")) return;
+    return next.match(/^(?:> ?)?<!-- didasync:config (.*) -->\s*$/)?.[1];
+}
+
+export function parseDidaSyncBlocks(lines: string[], targetHeader?: string, weekStart: "monday" | "sunday" = "monday"): ParsedDidaSyncBlock[] {
     const blocks: ParsedDidaSyncBlock[] = [];
     const headers = getDidaSyncCandidateHeaders(targetHeader);
+    let fence = "";
     for (let i = 0; i < lines.length; i++) {
-        const declaration = extractDidaSyncConfigText(lines[i], headers);
-        if (declaration === null) continue;
+        const marker = lines[i].match(/^\s*(?:>\s*)*(`{3,}|~{3,})/);
+        if (fence) {
+            if (marker?.[1].startsWith(fence) && !lines[i].slice(marker[0].length).trim()) fence = "";
+            continue;
+        }
+        if (marker) {
+            fence = marker[1];
+            continue;
+        }
+        const hidden = hiddenConfig(lines, i);
+        const declaration = hidden !== undefined
+            ? { configText: hidden, isCallout: lines[i].trimStart().startsWith(">") }
+            : extractDidaSyncConfigText(lines[i], headers);
+        if (!declaration) continue;
 
-        const parsed = parseDidaSyncBlockConfig(declaration.configText);
-        const markerRange = findManagedMarkerRange(lines, i, declaration.isCallout, headers);
+        const parsed = parseDidaSyncBlockConfig(declaration.configText, weekStart);
+        const configLine = hidden !== undefined ? i + 1 : i;
+        const markers = findManagedMarkerRange(lines, configLine, declaration.isCallout, headers);
+        const broken = (markers.startMarkerIndex < 0) !== (markers.endMarkerIndex < 0);
         blocks.push({
             lineIndex: i,
             isCallout: declaration.isCallout,
-            config: parsed.config,
-            range: parsed.range,
-            projectKeys: parsed.projectKeys,
-            startMarkerIndex: markerRange.startMarkerIndex,
-            endMarkerIndex: markerRange.endMarkerIndex,
-            insertIndex: markerRange.insertIndex,
-            error: parsed.error
+            hiddenConfig: hidden !== undefined,
+            ...parsed,
+            ...markers,
+            error: broken ? "Incomplete didasync markers" : parsed.error
         });
     }
     return blocks;
+}
+
+export function taskLinkId(line: string): string | undefined {
+    return line.match(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/)?.[1];
+}
+
+// Only rows recorded by the last refresh belong to the filter. A pasted
+// checkbox between the markers is still the user's, even if it has a link.
+export function collectBlockRows(lines: string[], block: ParsedDidaSyncBlock) {
+    const { startMarkerIndex: start, endMarkerIndex: end, isCallout } = block;
+    const manualIds = new Set<string>();
+    const keep: string[] = [];
+    const owned = new Set<string>();
+    const ownedLines = new Set<number>();
+    const metadata = start >= 0 && start + 1 < end
+        ? unquoteManagedLine(lines[start + 1], isCallout).match(/^<!-- didasync:generated (.*?) -->$/)
+        : null;
+    const previous = new Set(metadata?.[1].split(" ").filter(Boolean));
+    for (let i = block.insertIndex; i < block.endIndex; i++) {
+        const row = unquoteManagedLine(lines[i], isCallout);
+        const id = taskLinkId(row);
+        if (start >= 0 && i > start && i < end) {
+            if (i === start + 1 && metadata) continue;
+            if (!metadata && !block.hiddenConfig && /^- \[ \] (No pending tasks|无待办任务)$/.test(row)) continue;
+            if (/^### \d{4}-\d{2}-\d{2}$/.test(row)) {
+                const nextId = taskLinkId(lines[i + 1]);
+                if (nextId && (metadata ? previous.has(nextId) : !block.hiddenConfig)) continue;
+            }
+            if (id && /^- \[[ xX]\] /.test(row) && !owned.has(id) && (metadata ? previous.has(id) : !block.hiddenConfig)) {
+                owned.add(id);
+                ownedLines.add(i);
+                continue;
+            }
+            keep.push(lines[i]);
+        }
+        if (id) manualIds.add(id);
+    }
+    return { manualIds, keep, owned, ownedLines };
+}
+
+// Filter results are references, not user-created links. When a task leaves
+// a rolling date range it must not become a local deletion candidate.
+export function splitTaskLinks(content: string, header: string) {
+    const generated = new Set<string>();
+    if (!content.includes(DIDASYNC_BLOCK_START_MARKER)) return { manualContent: content, generated };
+    const lines = content.split(/\r?\n/);
+    for (const block of parseDidaSyncBlocks(lines, header)) {
+        if (block.error) continue;
+        const rows = collectBlockRows(lines, block);
+        for (const id of rows.owned) generated.add(id);
+        for (const index of rows.ownedLines) lines[index] = "";
+    }
+    return { manualContent: lines.join("\n"), generated };
+}
+
+export function generatedMarker(ids: string[], isCallout: boolean) {
+    return quoteManagedLine("<!-- didasync:generated " + ids.join(" ") + " -->", isCallout);
+}
+
+export function refreshBlockRows(lines: string[], block: ParsedDidaSyncBlock, generated: string[], keep: string[]) {
+    const ids = generated.map(taskLinkId).filter(Boolean);
+    const metadata = generatedMarker(ids, block.isCallout);
+    const next = replaceDidaSyncBlockContent(lines, block, [metadata, ...generated]);
+    const after = (block.startMarkerIndex < 0 ? block.insertIndex : block.startMarkerIndex) + generated.length + 3;
+    next.splice(after, 0, ...keep);
+    return next;
 }
 
 export function replaceDidaSyncBlockContent(
@@ -87,12 +179,18 @@ export function serializeDidaSyncBlockConfig(config: DidaSyncBlockConfig): strin
     const projects = Array.isArray(config.projects)
         ? config.projects.map((project) => project.trim()).filter(Boolean)
         : [];
+    if (config.includeCompleted === false) payload.includeCompleted = false;
     if (projects.length > 0) payload.projects = projects;
+    if (config.tags?.length) payload.tags = config.tags;
+    if (config.titleContains) payload.titleContains = config.titleContains;
+    if (config.titleRegex) payload.titleRegex = config.titleRegex;
     return JSON.stringify(payload);
 }
 
 export function buildDidaSyncBlockDeclaration(header: string, config: DidaSyncBlockConfig): string {
-    return `${header.trim()} ${serializeDidaSyncBlockConfig(config)}`;
+    const json = serializeDidaSyncBlockConfig(config).replace(/--/g, "\\u002d\\u002d");
+    const comment = quoteManagedLine("<!-- didasync:config " + json + " -->", header.trim().startsWith(">"));
+    return header.trim() + "\n" + comment;
 }
 
 export function replaceDidaSyncBlockDeclaration(
@@ -103,7 +201,6 @@ export function replaceDidaSyncBlockDeclaration(
 ): string[] {
     const next = [...lines];
     const nextIsCallout = header.trim().startsWith(">");
-    next[block.lineIndex] = buildDidaSyncBlockDeclaration(header, config);
     if (
         block.isCallout !== nextIsCallout &&
         block.startMarkerIndex !== -1 &&
@@ -114,6 +211,7 @@ export function replaceDidaSyncBlockDeclaration(
             next[i] = quoteManagedLine(unquoteManagedLine(next[i], block.isCallout), nextIsCallout);
         }
     }
+    next.splice(block.lineIndex, block.hiddenConfig ? 2 : 1, ...buildDidaSyncBlockDeclaration(header, config).split("\n"));
     return next;
 }
 
@@ -126,7 +224,7 @@ export function insertDidaSyncBlock(
     const header = options.header.trim();
     const isCallout = options.isCallout ?? header.startsWith(">");
     const blockLines = [
-        buildDidaSyncBlockDeclaration(header, options.config),
+        ...buildDidaSyncBlockDeclaration(header, options.config).split("\n"),
         quoteManagedLine(DIDASYNC_BLOCK_START_MARKER, isCallout),
         quoteManagedLine(DIDASYNC_BLOCK_END_MARKER, isCallout)
     ];
@@ -155,7 +253,7 @@ export function extractDidaSyncConfigText(
     return null;
 }
 
-export function parseDidaSyncBlockConfig(configText: string): {
+export function parseDidaSyncBlockConfig(configText: string, weekStart: "monday" | "sunday" = "monday"): {
     config: DidaSyncBlockConfig;
     range: DidaSyncBlockRange;
     projectKeys: string[];
@@ -169,9 +267,21 @@ export function parseDidaSyncBlockConfig(configText: string): {
     }
 
     const rangeText = typeof raw?.range === "string" ? raw.range.trim() : "";
-    const range = parseDidaSyncRange(rangeText);
+    const range = parseDidaSyncRange(rangeText, weekStart);
     if (!range) return invalidConfig("Invalid didasync range");
 
+    if (raw.tags !== undefined && (!Array.isArray(raw.tags) || raw.tags.some((tag: unknown) => typeof tag !== "string" || !tag.trim()))) {
+        return invalidConfig("Invalid tags");
+    }
+    if (raw.task_name !== undefined && raw.titleRegex !== undefined) return invalidConfig("Conflicting title filters");
+    const titleRegex = raw.task_name !== undefined ? raw.task_name : raw.titleRegex;
+    if ((titleRegex !== undefined && typeof titleRegex !== "string") ||
+        (raw.titleContains !== undefined && typeof raw.titleContains !== "string") ||
+        (raw.titleContains && titleRegex)) return invalidConfig("Invalid title filter");
+    if (titleRegex) {
+        try { new RegExp(titleRegex, "i"); }
+        catch { return invalidConfig("Invalid title regex"); }
+    }
     const projects = Array.isArray(raw?.projects)
         ? raw.projects.filter((project: unknown): project is string => typeof project === "string" && project.trim() !== "").map((project: string) => project.trim())
         : [];
@@ -179,14 +289,24 @@ export function parseDidaSyncBlockConfig(configText: string): {
     return {
         config: {
             range: rangeText,
-            projects
+            projects,
+            ...(raw.tags?.length ? { tags: raw.tags.map((tag: string) => tag.trim()) } : {}),
+            ...(raw.titleContains ? { titleContains: raw.titleContains } : {}),
+            ...(titleRegex ? { titleRegex } : {}),
+            ...(range.type === "all" || raw.includeCompleted === false ? { includeCompleted: false } : {})
         },
         range,
         projectKeys: projects.map((project) => normalizeProjectKey(project))
     };
 }
 
-export function parseDidaSyncRange(value: string): DidaSyncBlockRange | null {
+export function parseDidaSyncRange(value: string, weekStart: "monday" | "sunday" = "monday"): DidaSyncBlockRange | null {
+    if (value === "all") return { type: "all", startDate: "", endDate: "" };
+    if (value === "today" || value === "week") {
+        const today = formatDateOnly(new Date());
+        return value === "today" ? { type: "day", startDate: today, endDate: today }
+            : { type: "week", ...getTaskNoteWeekRange(today, weekStart) };
+    }
     const trimmed = (value || "").trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed) && isValidDateOnly(trimmed)) {
         return { type: "day", startDate: trimmed, endDate: trimmed };
@@ -216,6 +336,7 @@ function findManagedMarkerRange(lines: string[], configLineIndex: number, isCall
     startMarkerIndex: number;
     endMarkerIndex: number;
     insertIndex: number;
+    endIndex: number;
 } {
     const blockEnd = findDidaSyncBlockEnd(lines, configLineIndex, isCallout, headers);
     let startMarkerIndex = -1;
@@ -233,16 +354,17 @@ function findManagedMarkerRange(lines: string[], configLineIndex: number, isCall
     return {
         startMarkerIndex,
         endMarkerIndex,
+        endIndex: blockEnd,
         insertIndex: configLineIndex + 1
     };
 }
 
 function findDidaSyncBlockEnd(lines: string[], configLineIndex: number, isCallout: boolean, headers: string[]): number {
     for (let i = configLineIndex + 1; i < lines.length; i++) {
-        if (extractDidaSyncConfigText(lines[i], headers) !== null) return i;
+        if (hiddenConfig(lines, i) !== undefined || extractDidaSyncConfigText(lines[i], headers) !== null) return i;
         const trimmed = lines[i].trim();
-        if (isCallout && !trimmed.startsWith(">")) return i;
-        if (!isCallout && /^#{1,6}\s+/.test(trimmed)) return i;
+        if (isCallout && (!trimmed.startsWith(">") || /^>\s*\[!/.test(trimmed))) return i;
+        if (!isCallout && /^#{1,6}\s+/.test(trimmed) && !/^### \d{4}-\d{2}-\d{2}$/.test(trimmed)) return i;
     }
     return lines.length;
 }
@@ -253,7 +375,7 @@ function unquoteManagedLine(line: string, isCallout: boolean): string {
 }
 
 function getDidaSyncCandidateHeaders(targetHeader?: string): string[] {
-    const headers = [targetHeader || "", "> [!didasync]"]
+    const headers = [targetHeader || "", "> [!todo]", "> [!didasync]"]
         .map((header) => (header || "").trim())
         .filter(Boolean);
     return Array.from(new Set(headers));
