@@ -121,10 +121,10 @@ export class NativeTaskSyncManager {
     }
 
     projectTask(task: DidaTask, title = true, schedule = true) {
-        return this.projectTasks([{ task, title, schedule }]);
+        return this.projectTasks([{ task, title, schedule }], false);
     }
 
-    projectTasks(changes: { task: DidaTask; title: boolean; schedule: boolean }[]) {
+    projectTasks(changes: { task: DidaTask; title: boolean; schedule: boolean }[], requireAll = true) {
         const updates = new Map<string, TaskLineMetadata>();
         for (const { task, title, schedule } of changes) {
             if (!task.didaId) continue;
@@ -136,12 +136,12 @@ export class NativeTaskSyncManager {
             });
             updates.set(task.didaId, metadata);
         }
-        return this.project(updates);
+        return this.project(updates, requireAll);
     }
 
-    private project(updates: ReferenceUpdates) {
+    private project(updates: ReferenceUpdates, requireAll = false) {
         if (!updates.size) return Promise.resolve(0);
-        const run = () => this.writeReferences(updates);
+        const run = () => this.writeReferences(updates, requireAll);
         this.writes = this.writes.then(run, run);
         return this.writes;
     }
@@ -179,10 +179,11 @@ export class NativeTaskSyncManager {
         return { changes, updated: lines.join("\n") };
     }
 
-    private async writeReferences(updates: ReferenceUpdates) {
+    private async writeReferences(updates: ReferenceUpdates, requireAll: boolean) {
         const { vault } = this.plugin.app;
         const editorFor = (file: TFile) => this.plugin.taskNoteSyncManager.editorFor(file);
         let count = 0;
+        let failure: Error | undefined;
         for (const file of await this.links.find(new Set(updates.keys()))) {
             try {
                 if (file.extension === "canvas") {
@@ -210,7 +211,7 @@ export class NativeTaskSyncManager {
                 if (!changes.length) continue;
                 const editor = editorFor(file);
                 if (editor) {
-                    if (editor.getValue() !== content) continue;
+                    if (editor.getValue() !== content) throw new Error("Editor changed during task update");
                     this.remember(file, updated);
                     editor.transaction({ changes });
                 } else {
@@ -219,13 +220,16 @@ export class NativeTaskSyncManager {
                         this.remember(file, updated);
                         return updated;
                     });
-                    if (saved !== updated) continue;
+                    if (saved !== updated) throw new Error("File changed during task update");
                 }
                 count += changes.length;
             } catch (error) {
-                console.warn("DidaSync: could not update task references", error);
+                failure = new Error(`${file.path}: ${error instanceof Error ? error.message : error}`);
+                console.warn("DidaSync: could not update task references", failure);
             }
         }
+        // Queue batches are idempotent. Retry the batch; unchanged rows are skipped.
+        if (requireAll && failure) throw failure;
         return count;
     }
 

@@ -4538,12 +4538,17 @@ export class TaskView extends ItemView {
     }
 
     toggleTaskDetails(taskItem: HTMLElement, task: any, tab: string = "task-tab", focusTitle = true) {
+        const taskIndex = this.resolveTaskOriginalIndex(task);
+        if (taskIndex === -1) {
+            new Notice(this.t("error.taskNotFound"));
+            void this.renderTaskList();
+            return;
+        }
         if (!this.beginTaskDetails(taskItem)) return;
         const details = taskItem.createDiv("dida-task-details");
         if (taskItem.hasAttribute("draggable")) taskItem.setAttribute("draggable", "false");
 
-        const taskIndex = this.resolveTaskOriginalIndex(task);
-        const currentTask = taskIndex !== -1 ? this.plugin.settings.tasks[taskIndex] : null;
+        const currentTask = this.plugin.settings.tasks[taskIndex];
 
         if (currentTask) {
             currentTask.content = typeof currentTask.content === "string" ? currentTask.content : (currentTask.content || "");

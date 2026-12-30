@@ -7,7 +7,8 @@ export function resolveTaskIndex(tasks: TaskIndexIdentity[], task: TaskIndexIden
     const matchedIndex = tasks.findIndex((current) =>
         (!!task.id && current.id === task.id) || (!!task.didaId && current.didaId === task.didaId)
     );
-    if (matchedIndex !== -1) {
+    // A stale row must not edit the task now occupying its old position.
+    if (task.id || task.didaId) {
         return matchedIndex;
     }
 

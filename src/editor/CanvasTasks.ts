@@ -82,12 +82,12 @@ export async function updateCards(app: App, file: TFile, transform: Transform, b
     if (open.length) {
         // Never replace a live board with a possibly stale disk snapshot.
         const canvas = open[0].canvas;
-        if (open.length !== 1 || !canvas?.nodes || !canvas.requestSave) return false;
+        if (open.length !== 1 || !canvas?.nodes || !canvas.requestSave) throw new Error("Canvas is not uniquely editable");
         let changed = false;
         for (const node of canvas.nodes.values()) {
             if (node.getData?.()?.type !== "text") continue;
             const editor = node.isEditing ? node.child?.editor : undefined;
-            if (node.isEditing && !editor) continue;
+            if (node.isEditing && !editor) throw new Error("Canvas editor is not ready");
             const text = editor ? editor.getValue() : node.text;
             if (typeof text !== "string") continue;
             const next = transform(text, node.id);
@@ -114,7 +114,7 @@ export async function updateCards(app: App, file: TFile, transform: Transform, b
     if (transformCanvas(content, transform) === content) return false;
     let changed = false;
     await app.vault.process(file, current => {
-        if (views(app).some(view => view.file?.path === file.path)) return current;
+        if (views(app).some(view => view.file?.path === file.path)) throw new Error("Canvas opened during task update");
         const next = transformCanvas(current, transform);
         changed = next !== current;
         if (changed) beforeSave?.(next);

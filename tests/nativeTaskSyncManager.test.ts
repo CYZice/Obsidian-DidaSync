@@ -195,6 +195,15 @@ async function run() {
     assert.ok(texts.get(notes[1])!.endsWith("^[Work]"));
     assert.ok(!texts.get(notes[0])!.includes("^[Work]"));
     assert.ok(texts.get(notes[2])!.startsWith("~~~\n" + link));
+    const batch = [{ task: { ...task, title: "Retry" }, title: true, schedule: false }];
+    const processFile = manager.plugin.app.vault.process;
+    manager.plugin.app.vault.process = async (file: typeof notes[number], change: (text: string) => string) =>
+        file === notes[1] ? texts.get(file) : processFile(file, change);
+    await assert.rejects(manager.projectTasks(batch), /Project: File changed/);
+    assert.match(texts.get(notes[2])!, /Retry/);
+    manager.plugin.app.vault.process = processFile;
+    assert.equal(await manager.projectTasks(batch), 1);
+    assert.match(texts.get(notes[1])!, /Retry/);
     const priorReads = reads;
     assert.equal((await manager.links.find(new Set(["abc123"]))).length, 3);
     assert.equal(reads, priorReads);

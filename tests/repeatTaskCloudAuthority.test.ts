@@ -110,10 +110,12 @@ async function run() {
 
     const statuses: string[] = [];
     const projected = new Map<string, number | null>();
+    let blockWrite = false;
     const batches: string[][] = [];
     const syncPlugin = {
         nativeTaskSyncManager: {
             async projectTasks(changes: { task: DidaTask; title: boolean; schedule: boolean }[]) {
+                if (blockWrite) throw new Error("File busy");
                 batches.push(changes.map(({ task, title, schedule }) => [task.id, title, schedule].join(":")));
             },
             async projectStatuses(changes: Map<string, number | null>) {
@@ -218,6 +220,15 @@ async function run() {
     assert.deepEqual(reopened, ["parent"]);
     assert.equal(projected.get("parent"), 0);
     assert.equal(snapshotEvents.length, 2, "unchanged completion should not be announced again");
+
+    blockWrite = true;
+    remoteSnapshot[0].title = "Retry parent";
+    await snapshotManager.syncFromDidaList();
+    assert.equal((snapshotPlugin.settings as any).pendingSyncProjections[0].attempts, 1);
+    blockWrite = false;
+    await snapshotManager.syncFromDidaList();
+    assert.deepEqual(batches[1], ["parent:true:false"]);
+    assert.equal((snapshotPlugin.settings as any).pendingSyncProjections.length, 0);
 
     snapshotChild.status = 0;
     snapshotChild.completed = false;
