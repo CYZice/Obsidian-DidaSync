@@ -8,7 +8,6 @@ import { TaskDetailMenu } from '../TaskDetailMenu';
 import { getCalendarCompletedFetchDecision, hasCalendarCompletedCacheForRange } from '../calendarCompletedFetch';
 import { buildCalendarMonthGrid, CalendarMode, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarTaskDate, getCalendarWeekRange, getCalendarYearRange, groupTopLevelCalendarTasksByDate } from '../calendarMonth';
 import { resolveTaskIndex } from '../taskIndex';
-import { formatTaskLine, parseTaskLine } from '../taskLineFormat';
 import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeIndex, buildDidaTaskTreeNode, DidaTaskTreeNode, getDidaTaskPath, getDidaTaskTreeKey, getDidaTaskTreeKeys, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from '../taskTree';
 import { CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRecord, DidaNoteSyncRunState, DidaTask, DUPLICATE_LOCAL_FILE_MARKER, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, TaskScheduleInput } from '../types';
 import { formatFullDate, formatMonthDay, formatMonthName, formatMonthShort, formatWeekdayNarrow, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, weekdayDate } from '../i18n';
@@ -3710,17 +3709,13 @@ export class TaskView extends ItemView {
                     const idx = this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id);
                     if (idx !== -1) {
                         const t = this.plugin.settings.tasks[idx];
-                        const oldTitle = t.title;
                         t.title = newTitle;
                         t.updatedAt = new Date().toISOString();
                         await this.plugin.saveSettings();
                         if (this.plugin.settings.accessToken && t.didaId) {
                             this.plugin.updateTaskInDidaList(t);
                         }
-                        if (t.didaId) {
-                            // Update native task title if linked
-                            // this.plugin.updateNativeTaskTitle(t, oldTitle, newTitle); // Need to implement this in plugin or here
-                        }
+                        await this.plugin.nativeTaskSyncManager.projectTask(t, true, false);
                         this.renderTaskList();
                     }
                 } else {
@@ -3821,6 +3816,7 @@ export class TaskView extends ItemView {
         task.status = 0;
 
         await this.plugin.saveSettings();
+        await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
 
         if (this.plugin.settings.accessToken && task.didaId) {
             this.plugin.updateTaskInDidaList(task).catch(console.error);
@@ -4199,13 +4195,12 @@ export class TaskView extends ItemView {
                     const idx = this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id);
                     if (idx !== -1) {
                         const t = this.plugin.settings.tasks[idx];
-                        const oldTitle = t.title;
                         t.title = newTitle;
                         t.updatedAt = new Date().toISOString();
                         await this.plugin.saveSettings();
                         if (this.plugin.settings.accessToken && t.didaId) this.plugin.syncTaskToDidaListInBackground(t);
                         if (t.didaId) {
-                            await this.updateNativeTaskTitle(t, oldTitle, newTitle);
+                            await this.plugin.nativeTaskSyncManager.projectTask(t, true, false);
                         }
                         for (const leaf of this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE)) {
                             if (leaf.view instanceof TaskView && leaf.view !== this) leaf.view.renderTaskList();
@@ -4334,6 +4329,7 @@ export class TaskView extends ItemView {
                                         this.plugin.settings.tasks[idx].dueDate = endDate.toISOString();
                                         this.plugin.settings.tasks[idx].updatedAt = new Date().toISOString();
                                         await this.plugin.saveSettings();
+                                        await this.plugin.nativeTaskSyncManager.projectTask(this.plugin.settings.tasks[idx], false, true);
                                         if (this.plugin.settings.accessToken && task.didaId) {
                                             try { await this.plugin.updateTaskInDidaList(this.plugin.settings.tasks[idx]); } catch (e) { }
                                         }
@@ -4448,6 +4444,7 @@ export class TaskView extends ItemView {
                     this.plugin.settings.tasks[idx].dueDate = endDate.toISOString();
                     this.plugin.settings.tasks[idx].updatedAt = new Date().toISOString();
                     await this.plugin.saveSettings();
+                    await this.plugin.nativeTaskSyncManager.projectTask(this.plugin.settings.tasks[idx], false, true);
                     if (this.plugin.settings.accessToken && task.didaId) {
                         try { await this.plugin.updateTaskInDidaList(this.plugin.settings.tasks[idx]); } catch (e) { }
                     }
@@ -4788,7 +4785,6 @@ export class TaskView extends ItemView {
         const task = this.plugin.settings.tasks[index];
         if (!task) return;
 
-        const oldDate = task.dueDate || task.startDate || null;
         if (!date) {
             task.startDate = null as any;
             task.dueDate = null as any;
@@ -4812,7 +4808,7 @@ export class TaskView extends ItemView {
         task.updatedAt = new Date().toISOString();
         await this.plugin.saveSettings();
         if (task.didaId) {
-            await this.updateNativeTaskDueDate(task, oldDate, task.dueDate || null);
+            await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
         }
         await this.renderTaskList();
         if (this.plugin.settings.accessToken && task.didaId) {
@@ -4825,7 +4821,6 @@ export class TaskView extends ItemView {
     async updateTaskStartDate(index: number, date: Date | null, isAllDay: boolean) {
         const task = this.plugin.settings.tasks[index];
         if (task) {
-            const oldDate = task.startDate;
             let newDateStr: string | null = null;
 
             if (date) {
@@ -4862,7 +4857,7 @@ export class TaskView extends ItemView {
             await this.plugin.saveSettings();
 
             if (changed && task.didaId) {
-                await this.updateNativeTaskDueDate(task, oldDate, task.dueDate || newDateStr || null);
+                await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
             }
 
             this.renderTaskList();
@@ -4880,7 +4875,6 @@ export class TaskView extends ItemView {
     async updateTaskDueDate(index: number, date: Date | null, isAllDay: boolean) {
         const task = this.plugin.settings.tasks[index];
         if (task) {
-            const oldDate = task.dueDate;
             let newDateStr: string | null = null;
             if (date) {
                 if (isAllDay) {
@@ -4916,7 +4910,7 @@ export class TaskView extends ItemView {
             await this.plugin.saveSettings();
 
             if (task.didaId) {
-                await this.updateNativeTaskDueDate(task, oldDate, newDateStr);
+                await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
             }
 
             this.renderTaskList();
@@ -5071,7 +5065,7 @@ export class TaskView extends ItemView {
         task.updatedAt = new Date().toISOString();
         await this.plugin.saveSettings();
         if (task.didaId) {
-            await this.updateNativeTaskDueDate(task, task.dueDate, task.dueDate);
+            await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
         }
         this.renderTaskList();
         if (this.plugin.settings.accessToken && task.didaId) {
@@ -5089,7 +5083,6 @@ export class TaskView extends ItemView {
             const trimmed = title.trim();
             if (trimmed) {
                 const titleChanged = task.title !== trimmed;
-                const oldTitle = task.title;
                 task.title = trimmed;
                 if (task.items && task.items.length > 0) {
                     task.content = content;
@@ -5102,7 +5095,7 @@ export class TaskView extends ItemView {
                 task.updatedAt = new Date().toISOString();
                 await this.plugin.saveSettings();
                 if (titleChanged && task.didaId) {
-                    await this.updateNativeTaskTitle(task, oldTitle, trimmed);
+                    await this.plugin.nativeTaskSyncManager.projectTask(task, true, false);
                 }
                 if (task.didaId) {
                     this.plugin.syncTaskToDidaListInBackground(task);
@@ -5110,85 +5103,6 @@ export class TaskView extends ItemView {
             } else {
                 new Notice(this.t("notice.taskTitleEmpty"));
             }
-        }
-    }
-
-    async updateNativeTaskDueDate(task: DidaTask, oldDueDate: string | null | undefined, newDueDate: string | null | undefined) {
-        try {
-            this.plugin._isUpdatingNativeTaskStatus = true;
-            for (const file of this.app.vault.getMarkdownFiles()) {
-                try {
-                    const lines = (await this.app.vault.read(file)).split("\n");
-                    let updated = false;
-                    for (let i = 0; i < lines.length; i++) {
-                        const line = lines[i];
-                        const parsed = parseTaskLine(line);
-                        if (parsed && parsed.didaId === task.didaId) {
-                            lines[i] = formatTaskLine(line, {
-                                startDate: task.startDate || null,
-                                dueDate: newDueDate || null,
-                                isAllDay: task.isAllDay,
-                                priority: task.priority || 0,
-                                repeatFlag: task.repeatFlag || null
-                            }, this.t("common.untitledTask"));
-                            updated = updated || lines[i] !== line;
-                            continue;
-                        }
-                        if (line.includes(`[🔗Dida](obsidian://dida-task?didaId=${task.didaId})`)) {
-                            lines[i] = formatTaskLine(line, {
-                                startDate: task.startDate || null,
-                                dueDate: newDueDate || null,
-                                isAllDay: task.isAllDay,
-                                priority: task.priority || 0,
-                                repeatFlag: task.repeatFlag || null
-                            });
-                            updated = lines[i] !== line;
-                        }
-                    }
-                    if (updated) {
-                        await this.app.vault.modify(file, lines.join("\n"));
-                    }
-                } catch (e) { }
-            }
-        } catch (e) { }
-        finally {
-            this.plugin._isUpdatingNativeTaskStatus = false;
-        }
-    }
-
-    convertDidaDateToNativeFormat(date: string | null) {
-        if (!date) return null;
-        try {
-            const d = new Date(date);
-            return d.getFullYear() + `-${String(d.getMonth() + 1).padStart(2, "0")}-` + String(d.getDate()).padStart(2, "0");
-        } catch (e) {
-            return null;
-        }
-    }
-
-    async updateNativeTaskTitle(task: DidaTask, oldTitle: string, newTitle: string) {
-        try {
-            this.plugin._isUpdatingNativeTaskStatus = true;
-            for (const file of this.app.vault.getMarkdownFiles()) {
-                try {
-                    const lines = (await this.app.vault.read(file)).split("\n");
-                    let updated = false;
-                    for (let i = 0; i < lines.length; i++) {
-                        let line = lines[i];
-                        const parsed = parseTaskLine(line);
-                        if (parsed && parsed.didaId === task.didaId) {
-                            lines[i] = formatTaskLine(line, { title: newTitle }, this.t("common.untitledTask"));
-                            updated = updated || lines[i] !== line;
-                        }
-                    }
-                    if (updated) {
-                        await this.app.vault.modify(file, lines.join("\n"));
-                    }
-                } catch (e) { }
-            }
-        } catch (e) { }
-        finally {
-            this.plugin._isUpdatingNativeTaskStatus = false;
         }
     }
 

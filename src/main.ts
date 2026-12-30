@@ -14,6 +14,7 @@ import { UnifiedSyncEngine } from './sync/UnifiedSyncEngine';
 import { LocalDeletionTracker } from './sync/LocalDeletionTracker';
 import { DIDA_SKILL_DOC } from './skills/dida-skill-doc';
 import { AddTaskModal } from './modals/AddTaskModal';
+import { LinkedTaskModal } from './modals/LinkedTaskModal';
 import { CompletedTasksModal } from './modals/CompletedTasksModal';
 import { ProjectCreateModal } from './modals/ProjectCreateModal';
 import { ProjectDeleteConfirmModal } from './modals/ProjectDeleteConfirmModal';
@@ -27,7 +28,7 @@ import { SyncDeletionReviewModal } from './modals/SyncDeletionReviewModal';
 import { DidaSyncSettingTab } from './settings/DidaSyncSettingTab';
 import { buildCompletedTaskCacheSegment, fetchCompletedTasksByRange, filterCompletedTasksByQuery, getMonthlyCompletedTaskRanges, isCompletedTaskRangeCovered, mergeCompletedTaskCacheSegments, mergeCompletedTasks, normalizeCompletedTaskCacheSegments } from './completedTaskCache';
 import { CompletedTaskCacheSegment, CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRunSource, DidaProject, DidaSyncSettings, DidaTask, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, ProjectCatalogEntry, SyncResult, TaskScheduleInput } from './types';
-import { applyParsedLineToTask, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, parseTaskLine, TaskLineMetadata } from './taskLineFormat';
+import { formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, parseTaskLine, TaskLineMetadata } from './taskLineFormat';
 import { normalizeDidaTaskCollapsedStates } from './taskTree';
 import { buildCompletedTaskNode, DIDASYNC_TASK_COMPLETED_EVENT, DIDASYNC_TASK_UNCOMPLETED_EVENT, DidaTaskCompletedEvent, DidaTaskUncompletedEvent } from './eventOut';
 import { ensureTaskCompletedTime, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes } from './utils';
@@ -101,7 +102,6 @@ export default class DidaSyncPlugin extends Plugin {
     private noteRenameSyncTimer: number | null = null;
     _isUpdatingNativeTaskStatus: boolean = false;
     _projectCreationPromises: Map<string, Promise<any>> | null = null;
-    dateChangeDebounceTimer: number | null = null;
     isReverseUpdating: boolean = false;
     _deletionReviewOpen: boolean = false;
 
@@ -2632,12 +2632,30 @@ export default class DidaSyncPlugin extends Plugin {
 
     // Native Task Sync & Editor Integration
     initializeMarkdownTaskLink() {
+        const links = this.nativeTaskSyncManager.links;
+        const invalidate = (file: import("obsidian").TAbstractFile) => {
+            if (file instanceof TFile) links.invalidate(file);
+        };
+        this.registerEvent(this.app.vault.on("create", invalidate));
+        this.registerEvent(this.app.vault.on("modify", invalidate));
+        this.registerEvent(this.app.vault.on("rename", invalidate));
+        this.registerEvent(this.app.vault.on("delete", file => {
+            if (file instanceof TFile) links.remove(file);
+        }));
         this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
             this.handleEditorChange(editor, info);
         }));
-        this.registerEvent(this.app.workspace.on("click", (evt) => {
-            this.handleTaskLinkClick(evt as MouseEvent);
-        }));
+        this.registerDomEvent(document, "click", event => {
+            const link = (event.target as Element)?.closest?.('a[href^="obsidian://dida-task"]');
+            if (!link || !link.closest(".markdown-source-view, .markdown-reading-view, .markdown-preview-view")) return;
+            const url = new URL(link.getAttribute("href")!);
+            if (url.hostname !== "dida-task") return;
+            const id = url.searchParams.get("didaId") || url.pathname.slice(1);
+            if (!id) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.openTaskDetails(id);
+        }, true);
         let openRefresh: number | undefined;
         this.register(() => window.clearTimeout(openRefresh));
         const opened = (file: TFile | null) => {
@@ -2651,16 +2669,12 @@ export default class DidaSyncPlugin extends Plugin {
                 if (this.app.workspace.getActiveFile() === file) void this.taskNoteSyncManager.refreshActiveBlocks(true);
             }, 180);
         };
-        this.registerEvent(this.app.workspace.on("file-open", file => {
-            this.setupDidaLinkHandler();
-            opened(file);
-        }));
+        this.registerEvent(this.app.workspace.on("file-open", opened));
         this.app.workspace.onLayoutReady(() => {
             for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
                 if (leaf.view instanceof MarkdownView) opened(leaf.view.file);
             }
         });
-        this.setupDidaLinkHandler();
         this.registerObsidianProtocolHandler("dida-task", (params) => {
             let didaId: string | null = null;
             if (params.didaId) didaId = params.didaId;
@@ -2693,32 +2707,11 @@ export default class DidaSyncPlugin extends Plugin {
                     }, 10);
                 }
                 if (this.settings.enableNativeTaskSync && info?.file instanceof TFile) {
-                    this.nativeTaskSyncManager.observe(info.file, editor.getValue());
-                }
-                if (this.dateChangeDebounceTimer) {
-                    clearTimeout(this.dateChangeDebounceTimer);
-                    this.dateChangeDebounceTimer = null;
-                }
-                const dateRegex = /^(\s*)-\s\[\s\]\s*(.+)📅\s*(\d{4}-\d{2}-\d{2})(.*)$/;
-                const match = line.match(dateRegex);
-                if (match) {
-                    const title = parseTaskLine(line)?.title || match[2].trim();
-                    const dateStr = match[3];
-                    const linkMatch = line.match(/\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-f0-9]+)\)/);
-                    if (linkMatch) {
-                        const didaId = linkMatch[1];
-                        if (!this.isTaskActionInProgress) {
-                            this.dateChangeDebounceTimer = window.setTimeout(() => {
-                                this.handleDateChange(didaId, dateStr, title);
-                                this.dateChangeDebounceTimer = null;
-                            }, 500);
-                        }
-                    }
+                    this.nativeTaskSyncManager.observe(info.file, editor.getValue(), true);
                 }
             }
         } catch (e) { }
     }
-
     showTaskSuggestions(editor: Editor, cursor: EditorPosition, onSelect?: (task: DidaTask) => void) {
         try {
             const popup = new TaskSuggestionPopup(this.app, this, editor, cursor, (task) => {
@@ -2747,7 +2740,7 @@ export default class DidaSyncPlugin extends Plugin {
             if (!editorDom && typeof editorAny.getInputField === "function") editorDom = editorAny.getInputField();
             if (!editorDom) editorDom = editorAny.dom || null;
             if (!editorDom) {
-                const activeView: any = this.app.workspace.getActiveViewOfType("markdown");
+                const activeView: any = this.app.workspace.getActiveViewOfType(MarkdownView);
                 editorDom = activeView?.editor?.cm?.dom || activeView?.editor?.dom || null;
             }
 
@@ -3166,137 +3159,12 @@ export default class DidaSyncPlugin extends Plugin {
 
         const task = this.settings.tasks.find(t => t.didaId === next.didaId);
         if (!task) return;
-        applyParsedLineToTask(task, next);
-        task.updatedAt = new Date().toISOString();
-        await this.saveSettings();
-        if (this.settings.accessToken) {
-            await this.updateTaskInDidaList(task);
-        }
-        this.refreshTaskView();
+        await this.saveLinkedTask(task, metadata);
     }
 
-    async handleDateChange(didaId: string, newDate: string, newTitle?: string) {
-        try {
-            const task = this.settings.tasks.find(t => t.didaId === didaId);
-            if (task) {
-                let baseDate = newDate.includes("T") ? newDate : (() => {
-                    const now = new Date();
-                    const parts = newDate.split("-");
-                    const y = parseInt(parts[0]);
-                    const m = parseInt(parts[1]) - 1;
-                    const d = parseInt(parts[2]);
-                    return new Date(y, m, d, now.getHours(), now.getMinutes(), now.getSeconds()).toISOString();
-                })();
-                if (task.startDate && task.dueDate && task.startDate !== task.dueDate) {
-                    const parts = newDate.split("-");
-                    const y = parseInt(parts[0]);
-                    const m = parseInt(parts[1]) - 1;
-                    const d = parseInt(parts[2]);
-                    const adjust = (t: string) => {
-                        try {
-                            const dt = new Date(t);
-                            if (isNaN(dt.getTime())) return baseDate;
-                            return new Date(y, m, d, dt.getHours(), dt.getMinutes(), dt.getSeconds()).toISOString();
-                        } catch (e) {
-                            return baseDate;
-                        }
-                    };
-                    const start = adjust(task.startDate);
-                    const due = adjust(task.dueDate);
-                    if (task.startDate === start && task.dueDate === due) return;
-                    task.startDate = start;
-                    task.dueDate = due;
-                } else {
-                    if (task.dueDate === baseDate && task.startDate === baseDate) return;
-                    task.dueDate = baseDate;
-                    task.startDate = baseDate;
-                    task.isAllDay = true;
-                }
-                if (newTitle) {
-                    let cleanTitle = newTitle;
-                    // 去除 [🔗Dida](obsidian://...) 链接
-                    cleanTitle = cleanTitle.replace(/\s*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+\)\s*/g, "").trim();
-                    // 去除 📅 日期后缀（防万一）
-                    cleanTitle = cleanTitle.replace(/\s*📅\s*\d{4}-\d{2}-\d{2}\s*/g, "").trim();
-                    cleanTitle = cleanTitle.replace(/\s*\[[0-9]{1,2}:[0-9]{2}\s*-\s*[0-9]{1,2}:[0-9]{2}\]\s*/g, "").trim();
-                    cleanTitle = cleanTitle.replace(/\s*🔁\s*every.*?(?=\s+(?:📅|🔴|🟡|🔵|⚪|🚩|\^)|$)/g, "").trim();
-                    cleanTitle = cleanTitle.replace(/🔴|🟡|🔵|⚪/g, "").trim();
-                    cleanTitle = cleanTitle.replace(/\s+\^(?:\[[^\]]+\]|[^\s]+)/g, "").replace(/\s+/g, " ").trim();
-                    task.title = cleanTitle;
-                }
-                task.updatedAt = new Date().toISOString();
-                await this.saveSettings();
-                await this.updateTaskInDidaList(task);
-                this.refreshTaskView();
-            }
-        } catch (e: any) {
-            let msg = this.t("notice.syncDateChangeFailed");
-            if (e.message?.includes("401")) msg = this.t("error.unauthorized");
-            else if (e.message?.includes("403")) msg = this.t("error.forbiddenConnection");
-            else if (e.message?.includes("404")) msg = this.t("error.notFound");
-            else if (e.message) msg = this.t("notice.syncDateChangeFailedDetail", { message: e.message });
-            new Notice("❌ " + msg);
-        }
-    }
-
-    async handleTitleChange(didaId: string, newTitle: string) {
-        try {
-            const task = this.settings.tasks.find(t => t.didaId === didaId);
-            if (task && task.title !== newTitle) {
-                task.title = newTitle;
-                task.updatedAt = new Date().toISOString();
-                await this.saveSettings();
-                await this.updateTaskInDidaList(task);
-                this.refreshTaskView();
-                new Notice(this.t("notice.titleSyncedCheck"));
-            }
-        } catch (e: any) {
-            let msg = this.t("notice.titleSyncFailed");
-            if (e.message?.includes("401")) msg = this.t("error.unauthorized");
-            else if (e.message?.includes("403")) msg = this.t("error.forbiddenConnection");
-            else if (e.message?.includes("404")) msg = this.t("error.notFound");
-            else if (e.message) msg = this.t("notice.titleSyncFailedDetail", { message: e.message });
-            new Notice("❌ " + msg);
-        }
-    }
-
-    handleTaskLinkClick(evt: MouseEvent) {
-        const target = evt.target as HTMLElement;
-        if (target.tagName === "A" && (target as HTMLAnchorElement).href && (target as HTMLAnchorElement).href.includes("obsidian://dida-task/")) {
-            const didaId = (target as HTMLAnchorElement).href.split("obsidian://dida-task/")[1];
-            this.openTaskDetails(didaId);
-            evt.preventDefault();
-            evt.stopPropagation();
-        } else {
-            let el: HTMLElement | null = target;
-            while (el && el !== document.body) {
-                const match = (el.textContent || el.innerText || "").match(/@@([a-zA-Z0-9]+)/);
-                if (match) {
-                    const didaId = match[1];
-                    this.openTaskDetails(didaId);
-                    evt.preventDefault();
-                    evt.stopPropagation();
-                    return;
-                }
-                el = el.parentElement;
-            }
-        }
-    }
-
-    // File Operations
     async findFilesWithDidaId(didaId: string): Promise<TFile[]> {
-        const files: TFile[] = [];
-        for (const file of this.app.vault.getMarkdownFiles()) {
-            try {
-                const content = await this.app.vault.read(file);
-                const escaped = didaId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                const regex = new RegExp(`\\[[^\\]]*\\]\\(obsidian://dida-task\\?didaId=${escaped}\\)`, "g");
-                if (regex.test(content)) files.push(file);
-            } catch (e) { }
-        }
-        return files;
+        return this.nativeTaskSyncManager.links.find(new Set([didaId]));
     }
-
     async jumpToDidaIdInFile(didaId: string, button: HTMLElement | null = null) {
         const files = await this.findFilesWithDidaId(didaId);
         if (files.length === 0) return;
@@ -3312,7 +3180,7 @@ export default class DidaSyncPlugin extends Plugin {
         try {
             let targetLeaf: any = null;
             for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-                if (leaf.view && leaf.view.file && leaf.view.file.path === file.path) {
+                if (leaf.view instanceof MarkdownView && leaf.view.file === file) {
                     targetLeaf = leaf;
                     break;
                 }
@@ -3323,26 +3191,13 @@ export default class DidaSyncPlugin extends Plugin {
                 const view = targetLeaf.view;
                 if (view && view.editor) {
                     const content = view.editor.getValue();
-                    const lines = content.split("\n");
-                    let foundLine = -1;
-                    let indent = 0;
-                    for (let i = 0; i < lines.length; i++) {
-                        const line = lines[i];
-                        const match = line.match(/^(\s*)-\s*\[([ x])\]\s*(.+)/);
-                        if (match) {
-                            const escaped = didaId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                            if (new RegExp(`\\[[^\\]]*\\]\\(obsidian://dida-task\\?didaId=${escaped}\\)`).test(line)) {
-                                foundLine = i;
-                                indent = match[1].length;
-                                break;
-                            }
-                        }
-                    }
-                    if (foundLine !== -1) {
-                        const cursor = { line: foundLine, ch: indent };
+                    const hit = this.nativeTaskSyncManager.detectNativeTasks(content, file.path).find(row => row.didaId === didaId);
+                    if (hit) {
+                        const foundLine = hit.lineNumber;
+                        const cursor = { line: foundLine, ch: hit.originalLine.indexOf("[") };
                         view.editor.setCursor(cursor);
                         view.editor.scrollIntoView(cursor, true);
-                        const len = lines[foundLine].length;
+                        const len = hit.originalLine.length;
                         if (view.editor.addHighlights) {
                             view.editor.addHighlights([{ line: foundLine, from: 0, to: len }]);
                             setTimeout(() => {
@@ -3439,43 +3294,29 @@ export default class DidaSyncPlugin extends Plugin {
     }
 
     openTaskDetails(didaId: string) {
-        const task = this.settings.tasks.find(t => t.didaId === didaId);
-        if (task) {
-            this.openTaskViewWithCache().then(() => {
-                this.showTaskDetailsInView(task);
-            }).catch(() => {
-                this.showTaskDetailsInView(task);
-            });
-        } else {
-            new Notice(this.t("notice.taskAlreadyCompleted"));
-        }
+        const task = this.settings.tasks.find(t => t.didaId === didaId)
+            || this.settings.completedTasks.find(t => t.didaId === didaId);
+        if (!task) return new Notice(this.t("error.taskNotFound"));
+        new LinkedTaskModal(this, task).open();
     }
 
-    showTaskDetailsInView(task: DidaTask, retried = false) {
-        const view = this.getTaskViewSafely();
-        const selector = `[data-task-id="${task.id}"]`;
-        const el = view?.containerEl.querySelector<HTMLElement>(selector)
-            ?? document.querySelector<HTMLElement>(`.dida-timeline-task-item${selector}`);
-        if (!el) {
-            if (retried) return;
-            this.refreshTaskView();
-            requestAnimationFrame(() => this.showTaskDetailsInView(task, true));
+    async saveLinkedTask(task: DidaTask, patch: Partial<DidaTask>, projectId?: string) {
+        if (!task.didaId || task.remoteDeleted) throw new Error(this.t("error.taskNotFound"));
+        const live = this.settings.tasks.find(item => item.didaId === task.didaId)
+            || this.settings.completedTasks.find(item => item.didaId === task.didaId);
+        if (!live) throw new Error(this.t("error.taskNotFound"));
+        if (projectId) await this.moveTaskToProject(live, projectId);
+        if (Object.entries(patch).every(([key, value]) => live[key as keyof DidaTask] === value)) {
+            if (projectId) await this.nativeTaskSyncManager.projectTask(live, false, true);
             return;
         }
-        if (el.classList.contains("dida-timeline-task-item")) {
-            const modal = this.getTimelineModalSafely();
-            if (modal && modal.toggleTimelineTaskDetails) {
-                modal.toggleTimelineTaskDetails(el, task);
-            } else {
-                (el.querySelector(".dida-timeline-task-title, .dida-task-title-clickable") as HTMLElement | null)?.click();
-            }
-            this.scrollToTaskItem(el);
-            return;
-        }
-        if (view && view.toggleTaskDetails) view.toggleTaskDetails(el, task);
-        this.scrollToTaskItem(el);
+        Object.assign(live, patch, { updatedAt: new Date().toISOString() });
+        await this.saveSettings();
+        this.refreshTaskView();
+        const scheduleChanged = !!projectId || ["startDate", "dueDate", "priority", "isAllDay", "repeatFlag"].some(key => key in patch);
+        if ("title" in patch || scheduleChanged) await this.nativeTaskSyncManager.projectTask(live, "title" in patch, scheduleChanged);
+        if (this.settings.accessToken) await this.updateTaskInDidaList(live);
     }
-
     getTaskViewSafely(): TaskView | null {
         const workspace = this.app.workspace;
         const active = workspace.getActiveViewOfType(TaskView);
@@ -3488,53 +3329,8 @@ export default class DidaSyncPlugin extends Plugin {
         return null;
     }
 
-    getTimelineModalSafely(): any | null {
-        try {
-            for (const modalEl of document.querySelectorAll(".modal")) {
-                if (modalEl.querySelector(".dida-timeline-modal") || modalEl.querySelector(".dida-timeline-container")) {
-                    const modal = this.app.workspace.getActiveModal();
-                    if (modal && typeof (modal as any).toggleTimelineTaskDetails === "function") return modal;
-                }
-            }
-            return null;
-        } catch (e) {
-            return null;
-        }
-    }
-
     clearTaskViewCache() {
         this._cachedTaskLeaf = null;
-    }
-
-    scrollToTaskItem(el: HTMLElement) {
-        if (el) {
-            try {
-                el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
-                el.classList.add("dida-scroll-highlight");
-                setTimeout(() => {
-                    el.classList.remove("dida-scroll-highlight");
-                }, 3000);
-            } catch (e) { }
-        }
-    }
-
-    setupDidaLinkHandler() {
-        new MutationObserver(mutations => {
-            mutations.forEach(mutation => {
-                mutation.addedNodes.forEach(node => {
-                    if (node.nodeType === Node.ELEMENT_NODE) {
-                        (node as HTMLElement).querySelectorAll('a[href*="obsidian://dida-task/"]').forEach(link => {
-                            link.addEventListener("click", evt => {
-                                const didaId = (link as HTMLAnchorElement).href.split("obsidian://dida-task/")[1];
-                                this.openTaskDetails(didaId);
-                                evt.preventDefault();
-                                evt.stopPropagation();
-                            });
-                        });
-                    }
-                });
-            });
-        }).observe(document.body, { childList: true, subtree: true });
     }
 
     async saveTaskDetails(index: number, title: string, content: string, contentField: string, startDate?: Date | string, dueDate?: boolean) {
@@ -3543,7 +3339,6 @@ export default class DidaSyncPlugin extends Plugin {
             const trimmed = title.trim();
             if (trimmed) {
                 const titleChanged = task.title !== trimmed;
-                const oldTitle = task.title;
                 const oldDueDate = task.dueDate;
                 let dateChanged = false;
                 let due = startDate as any;
@@ -3572,9 +3367,7 @@ export default class DidaSyncPlugin extends Plugin {
                 task.updatedAt = new Date().toISOString();
                 await this.saveSettings();
                 if (task.didaId) {
-                    const view = this.getTaskViewSafely();
-                    if (titleChanged) await view?.updateNativeTaskTitle(task, oldTitle, trimmed);
-                    if (dateChanged) await view?.updateNativeTaskDueDate(task, oldDueDate, due);
+                    if (titleChanged || dateChanged) await this.nativeTaskSyncManager.projectTask(task, titleChanged, dateChanged);
                     this.syncTaskToDidaListInBackground(task);
                 }
             } else {

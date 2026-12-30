@@ -18,7 +18,9 @@ The sidebar lets you create, edit, complete, reorder, and move tasks between pro
 
 Enable **Native task sync** under Sync settings. Use a normal `- [ ]` task in Markdown, then run **Insert/create Dida task** to create or link it. Checking the task later updates the remote task.
 
-Check or reopen a task in your journal, project note, or weekly report to update every checkbox linked to the same Dida ID. The sidebar can stay closed. Removing one reference does not prompt you to delete the remote task while other references remain.
+With native task sync enabled, check or reopen a task, or edit its title, date or priority in a journal, project note or weekly report. Other references with the same Dida ID update too. Keep the task link intact. Matching titles alone never link tasks. Removing one reference does not prompt you to delete the remote task while other references remain.
+
+Click **🔗Dida** in a todo block to edit the title, description, date, priority and list without opening the sidebar.
 
 When **Create subtasks from indentation** is enabled, indented checkboxes become subtasks of the nearest preceding checkbox with less indentation and inherit the parent's project. Sync or link each parent before creating its children; if the parent has no Dida link yet, or the child explicitly names a different project, DidaSync stops instead of creating an inconsistent task.
 

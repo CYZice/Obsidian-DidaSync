@@ -11,7 +11,6 @@ import { TaskRemoteSnapshotLoader } from "../sync/TaskRemoteSnapshotLoader";
 import { reconcileMissingRemoteTasks, RemoteTaskVerification, verifyMissingRemoteTask } from "../sync/RemoteTaskReconciler";
 import { DidaTask, INBOX_PROJECT_NAME, PendingPlacementOperationPayload, PendingSyncOperation, PendingSyncOperationType, SyncFailureDetail, SyncResult, SyncRunState } from "../types";
 import { ensureTaskCompletedTime, normalizeRemoteCompletedTime } from "../utils";
-import { TASK_VIEW_TYPE, TaskView } from "../views/TaskView";
 
 const REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC = 20;
 const SYNC_RUN_TIMEOUT_MS = 90000;
@@ -788,6 +787,7 @@ export class TaskSyncService {
                         if (mergedSchedule.startDate !== local.startDate) {
                             local.startDate = mergedSchedule.startDate;
                             changed = true;
+                            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
                         }
                         if (remote.timeZone !== undefined && remote.timeZone !== local.timeZone) {
                             local.timeZone = remote.timeZone;
@@ -804,6 +804,7 @@ export class TaskSyncService {
                         if (remote.isAllDay !== undefined && remote.isAllDay !== local.isAllDay) {
                             local.isAllDay = remote.isAllDay;
                             changed = true;
+                            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
                         }
                         if (remote.kind !== undefined && remote.kind !== local.kind) {
                             local.kind = remote.kind;
@@ -820,6 +821,7 @@ export class TaskSyncService {
                         if (remote.repeatFlag !== undefined && remote.repeatFlag !== local.repeatFlag) {
                             local.repeatFlag = remote.repeatFlag;
                             changed = true;
+                            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
                         }
                         if (remote.priority !== undefined && remote.priority !== local.priority) {
                             local.priority = remote.priority;
@@ -851,6 +853,7 @@ export class TaskSyncService {
                         }
                         if (remote.projectName !== undefined && remote.projectName !== local.projectName) {
                             local.projectName = remote.projectName;
+                            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
                             changed = true;
                         }
                         if (remote.projectColor !== undefined && remote.projectColor !== local.projectColor) {
@@ -1391,31 +1394,23 @@ export class TaskSyncService {
     }
 
     private async flushPendingProjections() {
-        for (const operation of [...this.projectionQueue.list()]) {
-            const task = this.plugin.settings.tasks.find(item => item.didaId === operation.remoteId);
-            if (!task) {
-                await this.projectionQueue.remove(operation);
-                continue;
-            }
-            try {
-                this.plugin.isReverseUpdating = true;
-                const payload = operation.payload || {};
-                for (const leaf of this.plugin.app.workspace.getLeavesOfType(TASK_VIEW_TYPE)) {
-                    if (!(leaf.view instanceof TaskView)) continue;
-                    if ("title" in payload && (leaf.view as any).updateNativeTaskTitle) {
-                        await Promise.resolve((leaf.view as any).updateNativeTaskTitle(task, payload.oldTitle, payload.title));
-                    }
-                    if (("dueDate" in payload || payload.refreshSchedule) && (leaf.view as any).updateNativeTaskDueDate) {
-                        await Promise.resolve((leaf.view as any).updateNativeTaskDueDate(task, payload.oldDue ?? task.dueDate, payload.dueDate ?? task.dueDate));
-                    }
-                }
-                await this.projectionQueue.remove(operation);
-            } catch (error) {
-                await this.projectionQueue.markFailed(operation, error);
-            } finally {
-                this.plugin.isReverseUpdating = false;
-            }
+        const pending = [...this.projectionQueue.list()];
+        if (!pending.length) return;
+        const tasks = new Map(this.plugin.settings.tasks.map(task => [task.didaId, task]));
+        const changes = pending.flatMap(({ remoteId, payload = {} }) => {
+            const task = tasks.get(remoteId);
+            return task ? [{ task, title: "title" in payload, schedule: "dueDate" in payload || !!payload.refreshSchedule }] : [];
+        });
+        this.plugin.isReverseUpdating = true;
+        try {
+            if (changes.length) await this.plugin.nativeTaskSyncManager.projectTasks(changes);
+            this.projectionQueue.remove(pending);
+        } catch (error) {
+            this.projectionQueue.markFailed(pending, error);
+        } finally {
+            this.plugin.isReverseUpdating = false;
         }
+        await this.plugin.saveSettings();
     }
 
     // ==================== Reverse Completion Verification ====================

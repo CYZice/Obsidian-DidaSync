@@ -19,7 +19,7 @@ async function run() {
     };
 
     const { NativeTaskSyncManager } = require("../src/managers/NativeTaskSyncManager");
-    const manager = new NativeTaskSyncManager({} as any);
+    const manager = new NativeTaskSyncManager({ app: {} } as any);
     const content = [
         "- [ ] Plain task 📅 2026-06-24 🔴",
         "  - [x] Timed linked [🔗Dida](obsidian://dida-task?didaId=abc123) [09:00 - 10:30] 📅 2026-06-25 🔁 every week",
@@ -144,7 +144,7 @@ async function run() {
     assert.equal(manager.findParentTask(nestedCodeBlockContent, "CodeBlock.md", 4)?.didaId, "codeParent123");
 
     const link = "- [ ] Draft [Dida](obsidian://dida-task?didaId=abc123) #work";
-    const notes = ["Daily", "Project", "Weekly"].map(path => ({ path, stat: { mtime: 1 } }));
+    const notes = ["Daily", "Project", "Weekly"].map(path => ({ path, extension: "md", stat: { mtime: 1 } }));
     const texts = new Map([
         [notes[0], link + "\r\n> " + link],
         [notes[1], "> " + link],
@@ -157,19 +157,22 @@ async function run() {
         setTimeout(fn: () => void) { timers.set(++seq, fn); return seq; },
         clearTimeout(id: number) { timers.delete(id); }
     });
+    let scans = 0, reads = 0;
     Object.assign(manager.plugin, {
+        t: () => "Untitled",
         settings: { enableNativeTaskSync: true },
         applyLinkedStatus: async (id: string, status: number) => { intents.push([id, status]); },
         taskNoteSyncManager: { editorFor() { return undefined; } },
-        app: { vault: {
-            getMarkdownFiles: () => notes,
-            cachedRead: async (f: typeof notes[number]) => texts.get(f),
+    });
+    Object.assign(manager.plugin.app, { vault: {
+            getMarkdownFiles: () => { scans++; return notes; },
+            cachedRead: async (f: typeof notes[number]) => { reads++; return texts.get(f); },
             process: async (f: typeof notes[number], update: (value: string) => string) => {
                 const value = update(texts.get(f)!);
                 texts.set(f, value);
                 return value;
             }
-        } }
+        }
     });
     manager.remember(notes[0], link);
     manager.observe(notes[0], texts.get(notes[0]));
@@ -185,6 +188,21 @@ async function run() {
     assert.equal(timers.size, 0);
     assert.equal(await manager.projectStatuses(new Map([["abc123", 0]])), 4);
     assert.deepEqual(texts, originalTexts);
+    const task = { didaId: "abc123", title: "Revised", dueDate: "2027-01-04T12:00:00", isAllDay: true, priority: 5, projectName: "Work" };
+    texts.set(notes[1], "> " + link + " ^[Inbox]");
+    assert.equal(await manager.projectTask(task), 4);
+    for (const file of notes) assert.match(texts.get(file)!, /Revised .*📅 2027-01-04 🔴/);
+    assert.ok(texts.get(notes[1])!.endsWith("^[Work]"));
+    assert.ok(!texts.get(notes[0])!.includes("^[Work]"));
+    assert.ok(texts.get(notes[2])!.startsWith("~~~\n" + link));
+    const priorReads = reads;
+    assert.equal((await manager.links.find(new Set(["abc123"]))).length, 3);
+    assert.equal(reads, priorReads);
+    texts.set(notes[1], "");
+    manager.links.invalidate(notes[1]);
+    assert.equal((await manager.links.find(new Set(["abc123"]))).length, 2);
+    assert.equal(scans, 1);
+    assert.equal(reads, priorReads + 1);
     (globalThis as any).window.offline();
     assert.equal(manager.getNetworkStatus(), false);
     (globalThis as any).window.online();

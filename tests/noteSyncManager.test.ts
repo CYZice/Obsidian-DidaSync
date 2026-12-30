@@ -464,10 +464,10 @@ async function run() {
     await tracker.scan();
     assert.equal(tracker.list()[0].reason, "local_task_line_missing");
     const draft = "- [ ] Still linked [Dida](obsidian://dida-task?didaId=remote-task)";
-    const withDraft = new LocalDeletionTracker(trackerEnv.app, {
-        ...trackerRuntime.plugin,
-        taskNoteSyncManager: { editorFor: (file: any) => file === weekly ? { getValue: () => draft } : undefined }
-    });
+    const view = { file: weekly, getMode: () => "source", editor: { getValue: () => draft } };
+    const withDraft = new LocalDeletionTracker({ ...trackerEnv.app,
+        workspace: { getLeavesOfType: () => [{ view }] }
+    }, trackerRuntime.plugin);
     await withDraft.scan();
     assert.equal(withDraft.list().length, 0);
     await tracker.scan();

@@ -1,12 +1,12 @@
 import { App, normalizePath, TFile } from "obsidian";
 import { parseNoteDocument, renderNoteDocument } from "../noteDocument";
 import { indexNoteFile, NoteFileIndex, notePathStem, readNoteFileIndex } from "./NoteFileIndex";
-import { splitTaskLinks } from "../taskNoteBlock";
+import { linkedIds, TaskLinkIndex } from "./TaskLinkIndex";
 import { DidaSyncSettings, SyncDeletionCandidate } from "../types";
 
 interface LocalDeletionHost {
+    nativeTaskSyncManager?: { links: TaskLinkIndex };
     settings: DidaSyncSettings;
-    taskNoteSyncManager?: { editorFor(file: TFile): { getValue(): string } | undefined };
     saveSettings(): Promise<void>;
 }
 
@@ -27,24 +27,24 @@ export class LocalDeletionTracker {
         const protectedLinks = new Set<string>();
         const currentLinkIndex: DidaSyncSettings["nativeTaskLinkIndex"] = {};
 
-        for (const file of this.app.vault.getMarkdownFiles()) {
-            const content = await this.app.vault.cachedRead(file);
-            indexNoteFile(noteFiles, file, content);
-            // Unsaved additions also veto a deletion; unsaved removals cannot trigger one.
-            const draft = this.host.taskNoteSyncManager?.editorFor(file)?.getValue();
-            if (draft && draft !== content) {
-                for (const match of draft.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g)) protectedLinks.add(match[1]);
+        const index = this.host.nativeTaskSyncManager?.links ?? new TaskLinkIndex(this.app, () => this.host.settings.taskNoteSyncTargetBlockHeader);
+        const tasksById = new Map(this.host.settings.tasks.map(task => [task.didaId, task]));
+        // Unsaved additions veto deletion, including drafts in previously unlinked files.
+        for (const leaf of this.app.workspace?.getLeavesOfType?.("markdown") || []) {
+            const view = leaf.view as import("obsidian").MarkdownView;
+            if (view.file && view.getMode?.() === "source") {
+                for (const id of linkedIds(view.editor.getValue())) protectedLinks.add(id);
             }
-            const { manualContent, generated } = splitTaskLinks(content, this.host.settings.taskNoteSyncTargetBlockHeader);
+        }
+        for (const [file, { manual, generated, note }] of await index.entries()) {
+            if (note) indexNoteFile(noteFiles, file, await this.app.vault.cachedRead(file));
             for (const id of generated) {
                 protectedLinks.add(id);
                 if (previousLinkIndex[id]?.path === file.path) migratedLinks.add(id);
             }
-            const matches = manualContent.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g);
-            for (const match of matches) {
-                const remoteId = decodeURIComponent(match[1]);
+            for (const remoteId of manual) {
                 if (detached.has(`task:${remoteId}`)) continue;
-                const task = (this.host.settings.tasks || []).find(item => item.didaId === remoteId);
+                const task = tasksById.get(remoteId);
                 const previous = previousLinkIndex[remoteId];
                 currentLinkIndex[remoteId] = previous?.path === file.path ? previous : {
                     remoteId,
@@ -57,7 +57,7 @@ export class LocalDeletionTracker {
 
         for (const [remoteId, previous] of Object.entries(previousLinkIndex)) {
             const key = `task:${remoteId}`;
-            const task = (this.host.settings.tasks || []).find(item => item.didaId === remoteId);
+            const task = tasksById.get(remoteId);
             if (!task || detached.has(key) || currentLinkIndex[remoteId]) continue;
             const file = this.app.vault.getAbstractFileByPath(normalizePath(previous.path));
             if (protectedLinks.has(remoteId)) continue;
@@ -132,7 +132,7 @@ export class LocalDeletionTracker {
 
         const nextLinkIndex = { ...previousLinkIndex, ...currentLinkIndex };
         Object.keys(nextLinkIndex).forEach(remoteId => {
-            const taskExists = (this.host.settings.tasks || []).some(task => task.didaId === remoteId);
+            const taskExists = tasksById.has(remoteId);
             if ((migratedLinks.has(remoteId) || !taskExists) && !currentLinkIndex[remoteId]) delete nextLinkIndex[remoteId];
         });
         const next = [...detected.values()];

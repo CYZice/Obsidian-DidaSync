@@ -31,6 +31,7 @@ export interface TaskLineMetadata {
 const DIDA_LINK_RE = /\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=([a-zA-Z0-9]+)\)/;
 const ANY_DIDA_LINK_RE = /\s*\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+\)\s*/g;
 const TIME_RANGE_RE = /\[(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\]/;
+const START_DATE_RE = /🛫\s*(\d{4}-\d{2}-\d{2})/;
 const DUE_DATE_RE = /📅\s*(\d{4}-\d{2}-\d{2})/;
 const REPEAT_RE = /🔁\s*(every\s+.*?)(?=\s+(?:📅|🔴|🟡|🔵|⚪|🚩|🗑️|\^)|$)/i;
 const PRIORITY_RE = /🔴|🟡|🔵|⚪/g;
@@ -65,7 +66,7 @@ export function parseTaskLine(line: string): ParsedTaskLine | null {
 
     const bareDates = Array.from(body.matchAll(/\d{4}-\d{2}-\d{2}/g)).map(m => m[0]);
     const dueDay = dueDateMatch ? dueDateMatch[1] : (bareDates.length >= 1 ? bareDates[bareDates.length - 1] : null);
-    const startDay = bareDates.length >= 2 ? bareDates[0] : dueDay;
+    const startDay = body.match(START_DATE_RE)?.[1] || (bareDates.length >= 2 ? bareDates[0] : dueDay);
 
     if (timeRangeMatch && dueDay) {
         const sh = parseInt(timeRangeMatch[1], 10);
@@ -79,13 +80,14 @@ export function parseTaskLine(line: string): ParsedTaskLine | null {
         isAllDay = false;
     } else {
         if (dueDay) dueDate = makeLocalDateTime(dueDay, 0, 0);
-        if (dueDay) startDate = dueDate;
+        if (startDay) startDate = makeLocalDateTime(startDay, 0, 0);
         isAllDay = true;
     }
 
     let title = body
         .replace(ANY_DIDA_LINK_RE, " ")
         .replace(TIME_RANGE_RE, " ")
+        .replace(START_DATE_RE, " ")
         .replace(DUE_DATE_RE, " ")
         .replace(REPEAT_RE, " ")
         .replace(PRIORITY_RE, " ")
@@ -107,7 +109,8 @@ export function formatTaskLine(line: string, metadata: TaskLineMetadata, untitle
         checkbox: metadata.checkbox !== undefined ? metadata.checkbox : parsed.checkbox,
         title: metadata.title !== undefined ? metadata.title : parsed.title,
         didaId: metadata.didaId !== undefined ? metadata.didaId : parsed.didaId,
-        startDate: metadata.startDate !== undefined ? metadata.startDate : parsed.startDate,
+        startDate: metadata.startDate !== undefined ? metadata.startDate
+            : metadata.dueDate !== undefined && parsed.startDate === parsed.dueDate ? metadata.dueDate : parsed.startDate,
         dueDate: metadata.dueDate !== undefined ? metadata.dueDate : parsed.dueDate,
         isAllDay: metadata.isAllDay !== undefined ? metadata.isAllDay : parsed.isAllDay,
         priority: metadata.priority !== undefined ? metadata.priority : parsed.priority,
@@ -173,6 +176,8 @@ function formatMetadata(parts: ParsedTaskLine): string {
     if (!parts.isAllDay && parts.startDate && parts.dueDate) {
         out.push(`[${formatTime(parts.startDate)} - ${formatTime(parts.dueDate)}]`);
     }
+    const startDay = formatDateOnly(parts.startDate);
+    if (startDay && dueDay && startDay !== dueDay) out.push(`🛫 ${startDay}`);
     if (dueDay) out.push(`📅 ${dueDay}`);
 
     const priority = formatPriority(parts.priority);

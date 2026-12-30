@@ -961,6 +961,7 @@ export class TimelineViewModal {
         target.priority = priority;
         target.updatedAt = new Date().toISOString();
         await this.plugin.saveSettings();
+        await this.plugin.nativeTaskSyncManager.projectTask(target, false, true);
         this.renderTimelineView(true);
         this.plugin.refreshTaskView();
         if (this.plugin.settings.accessToken && target.didaId) {
@@ -1032,6 +1033,7 @@ export class TimelineViewModal {
         }
         task.updatedAt = new Date().toISOString();
         await this.plugin.saveSettings();
+        await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
         this.renderTimelineView(true);
         this.plugin.refreshTaskView();
         if (this.plugin.settings.accessToken && task.didaId) {

@@ -1,8 +1,10 @@
 import DidaSyncPlugin from "../main";
 import type { TFile } from "obsidian";
-import { formatTaskLine, parseTaskLine } from "../taskLineFormat";
+import { formatTaskLine, parseTaskLine, TaskLineMetadata } from "../taskLineFormat";
+import { TaskLinkIndex } from "../sync/TaskLinkIndex";
+import type { DidaTask } from "../types";
 
-type LinkCounts = Map<string, { total: number; checked: number }>;
+type LinkCounts = Map<string, { rows: NativeTask[]; checked: number }>;
 
 export interface NativeTask {
     id: string;
@@ -25,13 +27,16 @@ export interface NativeTask {
 
 export class NativeTaskSyncManager {
     private snapshots = new WeakMap<TFile, LinkCounts>();
-    private fileLinks = new WeakMap<TFile, { mtime: number; ids: Set<string> }>();
+    readonly links: TaskLinkIndex;
     private pending = new Map<string, number>();
+    private edits = new Map<string, { timer: number; patch: Partial<DidaTask> }>();
     private writes = Promise.resolve(0);
 
     dispose() {
         for (const timer of this.pending.values()) window.clearTimeout(timer);
         this.pending.clear();
+        for (const edit of this.edits.values()) window.clearTimeout(edit.timer);
+        this.edits.clear();
     }
 
     private linkedCounts(file: TFile, content: string) {
@@ -39,8 +44,8 @@ export class NativeTaskSyncManager {
         if (!content.includes("obsidian://dida-task?")) return counts;
         for (const row of this.detectNativeTasks(content, file.path)) {
             if (!row.didaId) continue;
-            const entry = counts.get(row.didaId) || { total: 0, checked: 0 };
-            entry.total++;
+            const entry = counts.get(row.didaId) || { rows: [], checked: 0 };
+            entry.rows.push(row);
             if (row.isCompleted) entry.checked++;
             counts.set(row.didaId, entry);
         }
@@ -61,14 +66,19 @@ export class NativeTaskSyncManager {
 
     // Only an actual checkbox transition is an edit. Pasting, moving or
     // removing a reference must never toggle a task based on a stale copy.
-    observe(file: TFile, content: string) {
+    observe(file: TFile, content: string, editorChange = false) {
         const before = this.snapshots.get(file);
         const after = this.linkedCounts(file, content);
         this.snapshots.set(file, after);
         if (!before || !this.plugin.settings.enableNativeTaskSync) return;
         for (const [id, next] of after) {
             const old = before.get(id);
-            if (!old || next.total !== old.total || next.checked === old.checked) continue;
+            if (!old || next.rows.length !== old.rows.length) continue;
+            if (editorChange) {
+                const changed = next.rows.filter((row, i) => row.originalLine !== old.rows[i].originalLine);
+                if (changed.length === 1) this.queueEdit(id, old.rows[next.rows.indexOf(changed[0])], changed[0]);
+            }
+            if (next.checked === old.checked) continue;
             const status = next.checked > old.checked ? 2 : 0;
             window.clearTimeout(this.pending.get(id));
             this.pending.set(id, window.setTimeout(() => {
@@ -80,44 +90,87 @@ export class NativeTaskSyncManager {
         }
     }
 
+    private queueEdit(id: string, old: NativeTask, next: NativeTask) {
+        const patch: Partial<DidaTask> = {};
+        if (old.title !== next.title) patch.title = next.title;
+        if (old.priority !== next.priority) patch.priority = next.priority;
+        if (old.startDate !== next.startDate || old.dueDate !== next.dueDate || old.isAllDay !== next.isAllDay) {
+            Object.assign(patch, { startDate: next.startDate, dueDate: next.dueDate, isAllDay: next.isAllDay });
+        }
+        if (old.repeatFlag !== next.repeatFlag) patch.repeatFlag = next.repeatFlag || "";
+        if (!Object.keys(patch).length) return;
+        const previous = this.edits.get(id);
+        window.clearTimeout(previous?.timer);
+        const merged = { ...previous?.patch, ...patch };
+        const timer = window.setTimeout(() => {
+            this.edits.delete(id);
+            const task = this.plugin.settings.tasks.find(item => item.didaId === id);
+            if (task && this.plugin.settings.enableNativeTaskSync) {
+                void this.plugin.saveLinkedTask(task, merged).catch(error => console.warn("DidaSync: task edit failed", error));
+            }
+        }, 650);
+        this.edits.set(id, { timer, patch: merged });
+    }
+
     projectStatuses(statuses: Map<string, number | null>) {
-        if (!statuses.size) return Promise.resolve(0);
-        const run = () => this.writeStatuses(statuses);
+        return this.project(statuses);
+    }
+
+    projectTask(task: DidaTask, title = true, schedule = true) {
+        return this.projectTasks([{ task, title, schedule }]);
+    }
+
+    projectTasks(changes: { task: DidaTask; title: boolean; schedule: boolean }[]) {
+        const updates = new Map<string, TaskLineMetadata>();
+        for (const { task, title, schedule } of changes) {
+            if (!task.didaId) continue;
+            const metadata: TaskLineMetadata = {};
+            if (title) metadata.title = task.title.replace(/[\r\n]+/g, " ");
+            if (schedule) Object.assign(metadata, {
+                startDate: task.startDate || null, dueDate: task.dueDate || null, isAllDay: task.isAllDay,
+                priority: task.priority || 0, repeatFlag: task.repeatFlag || null, projectName: task.projectName
+            });
+            updates.set(task.didaId, metadata);
+        }
+        return this.project(updates);
+    }
+
+    private project(updates: ReadonlyMap<string, number | null | TaskLineMetadata>) {
+        if (!updates.size) return Promise.resolve(0);
+        const run = () => this.writeReferences(updates);
         this.writes = this.writes.then(run, run);
         return this.writes;
     }
 
-    private async writeStatuses(statuses: Map<string, number | null>) {
+    private async writeReferences(updates: ReadonlyMap<string, number | null | TaskLineMetadata>) {
         const { vault } = this.plugin.app;
         const editorFor = (file: TFile) => this.plugin.taskNoteSyncManager.editorFor(file);
         let count = 0;
-        for (const file of vault.getMarkdownFiles()) {
+        for (const file of await this.links.find(new Set(updates.keys()))) {
             try {
                 const source = editorFor(file);
-                const mtime = file.stat.mtime;
-                let index = this.fileLinks.get(file);
-                if (!source && index?.mtime === mtime && !this.intersects(index.ids, statuses)) continue;
                 const content = source?.getValue() ?? await vault.cachedRead(file);
-                if (!source) {
-                    const ids = new Set<string>();
-                    for (const match of content.matchAll(/obsidian:\/\/dida-task\?didaId=([a-zA-Z0-9]+)/g)) ids.add(match[1]);
-                    index = { mtime, ids };
-                    this.fileLinks.set(file, index);
-                    if (!this.intersects(ids, statuses)) continue;
-                }
                 if (!content.includes("obsidian://dida-task?")) continue;
                 const lines = content.split("\n");
                 const changes = [];
                 for (const row of this.detectNativeTasks(content, file.path)) {
-                    if (!row.didaId || this.pending.has(row.didaId)) continue;
-                    const status = statuses.get(row.didaId);
-                    if (status === undefined || (status !== null && row.isCompleted === (status === 2))) continue;
+                    if (!row.didaId) continue;
+                    const update = updates.get(row.didaId);
+                    if (update === undefined) continue;
+                    const checkbox = typeof update === "number";
+                    if (checkbox && (this.pending.has(row.didaId) || row.isCompleted === (update === 2))) continue;
                     const line = lines[row.lineNumber];
-                    const start = status === null ? 0 : line.indexOf("[") + 1;
-                    const end = status === null ? line.replace(/\r$/, "").length : start + 1;
-                    const text = status === null
-                        ? formatTaskLine(line.slice(0, end), { didaId: null, disconnected: true }, this.plugin.t("common.untitledTask"))
-                        : status === 2 ? "x" : " ";
+                    const start = checkbox ? line.indexOf("[") + 1 : 0;
+                    const end = checkbox ? start + 1 : line.replace(/\r$/, "").length;
+                    let text: string;
+                    if (checkbox) {
+                        text = update === 2 ? "x" : " ";
+                    } else {
+                        const metadata = update ? { ...update } : { didaId: null, disconnected: true };
+                        if (!line.includes("^[")) delete metadata.projectName;
+                        text = formatTaskLine(line.slice(0, end), metadata, this.plugin.t("common.untitledTask"));
+                    }
+                    if (text === line.slice(start, end)) continue;
                     lines[row.lineNumber] = line.slice(0, start) + text + line.slice(end);
                     changes.push({ from: { line: row.lineNumber, ch: start }, to: { line: row.lineNumber, ch: end }, text });
                 }
@@ -144,17 +197,13 @@ export class NativeTaskSyncManager {
         return count;
     }
 
-    private intersects(ids: Set<string>, statuses: Map<string, number | null>) {
-        for (const id of ids) if (statuses.has(id)) return true;
-        return false;
-    }
-
     plugin: DidaSyncPlugin;
     taskRegex: RegExp;
     isOnline: boolean;
 
     constructor(plugin: DidaSyncPlugin) {
         this.plugin = plugin;
+        this.links = new TaskLinkIndex(plugin.app, () => plugin.settings.taskNoteSyncTargetBlockHeader);
         this.taskRegex = /^(\s*)-\s*\[([ x])\]\s*(.+?)(\s*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-zA-Z0-9]+)\))?$/gm;
         this.isOnline = navigator.onLine;
         this.setupNetworkListeners();

@@ -110,8 +110,12 @@ async function run() {
 
     const statuses: string[] = [];
     const projected = new Map<string, number | null>();
+    const batches: string[][] = [];
     const syncPlugin = {
         nativeTaskSyncManager: {
+            async projectTasks(changes: { task: DidaTask; title: boolean; schedule: boolean }[]) {
+                batches.push(changes.map(({ task, title, schedule }) => [task.id, title, schedule].join(":")));
+            },
             async projectStatuses(changes: Map<string, number | null>) {
                 for (const [id, status] of changes) projected.set(id, status);
                 return changes.size;
@@ -205,8 +209,12 @@ async function run() {
     assert.deepEqual(snapshotEvents, ["parent", "child"]);
     assert.equal(projected.get("parent"), 2);
     assert.equal(projected.get("child"), 2);
+    batches.length = 0;
+    remoteSnapshot[0].title = "Updated parent";
+    remoteSnapshot[1].priority = 5;
     remoteSnapshot[0].status = 0;
     await snapshotManager.syncFromDidaList();
+    assert.deepEqual(batches, [["parent:true:false", "child:false:true"]]);
     assert.deepEqual(reopened, ["parent"]);
     assert.equal(projected.get("parent"), 0);
     assert.equal(snapshotEvents.length, 2, "unchanged completion should not be announced again");

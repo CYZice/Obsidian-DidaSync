@@ -15,7 +15,6 @@ export class TaskActionMenu {
     isOpen: boolean;
     selectedIndex: number;
     menuItems: HTMLElement[];
-    initialTaskInfo: any;
     keyHandler: ((e: KeyboardEvent) => void) | null = null;
     clickOutsideHandler: ((e: MouseEvent) => void) | null = null;
     scrollHandler: (() => void) | null = null;
@@ -31,57 +30,6 @@ export class TaskActionMenu {
         this.isOpen = false;
         this.selectedIndex = 0;
         this.menuItems = [];
-        this.initialTaskInfo = this.extractInitialTaskInfo();
-    }
-
-    extractInitialTaskInfo() {
-        try {
-            if (!this.editor || !this.cursor) return null;
-            var lineContent = this.editor.getLine(this.cursor.line);
-            if (!lineContent) return null;
-            const parsed = parseTaskLine(lineContent);
-            if (parsed && parsed.didaId) {
-                let didaId = parsed.didaId;
-                var task = this.plugin.settings.tasks.find(t => t.didaId === didaId);
-                if (!task) return null;
-                var title = task.title || "";
-                let date = null;
-                if (task.dueDate) {
-                    const dateMatch = task.dueDate.match(/(\d{4}-\d{2}-\d{2})/);
-                    date = dateMatch ? dateMatch[1] : null;
-                }
-                var status = task.status || 0;
-                return {
-                    didaId: didaId,
-                    title: title,
-                    date: date,
-                    status: status,
-                    line: this.cursor.line
-                };
-            }
-            var match = lineContent.match(/\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-f0-9]+)\)/);
-            if (!match) return null;
-            let didaId = match[1];
-            var task = this.plugin.settings.tasks.find(t => t.didaId === didaId);
-            if (!task) return null;
-
-            var title = task.title || "";
-            let date = null;
-            if (task.dueDate) {
-                const dateMatch = task.dueDate.match(/(\d{4}-\d{2}-\d{2})/);
-                date = dateMatch ? dateMatch[1] : null;
-            }
-            var status = task.status || 0;
-            return {
-                didaId: didaId,
-                title: title,
-                date: date,
-                status: status,
-                line: this.cursor.line
-            };
-        } catch (t) {
-            return null;
-        }
     }
 
     extractTaskInfo() {
@@ -322,7 +270,6 @@ export class TaskActionMenu {
         if (!this.isOpen) return;
 
         CompactRepeatSettings.activeWithin(this.menuElement)?.close();
-        this.detectAndSyncChanges();
 
         if (this.keyHandler) {
             document.removeEventListener("keydown", this.keyHandler, true);
@@ -347,83 +294,6 @@ export class TaskActionMenu {
             this.plugin.currentTaskActionMenu = null;
         }
         this.isOpen = false;
-    }
-
-    detectAndSyncChanges() {
-        try {
-            if (this.plugin && this.plugin.settings && this.plugin.settings.enableNativeTaskSync && this.editor && this.cursor) {
-                const line = this.editor.getLine(this.cursor.line);
-                if (line) {
-                    const parsed = parseTaskLine(line);
-                    if (parsed && parsed.didaId) {
-                        const didaId = parsed.didaId;
-                        const status = parsed.checkbox === "x" ? 2 : 0;
-                        let title = parsed.title;
-                        const dateRegex = /^(\s*)-\s\[[ x]\]\s*(.+)📅\s*(\d{4}-\d{2}-\d{2})(.*)$/;
-                        const dateMatch = line.match(dateRegex);
-                        const newTitle = title;
-                        const parsedDateMatch = parsed.dueDate ? parsed.dueDate.match(/(\d{4}-\d{2}-\d{2})/) : null;
-                        const newDate = parsedDateMatch ? parsedDateMatch[1] : (dateMatch ? dateMatch[3] : null);
-                        let titleChanged = false;
-                        let dateChanged = false;
-                        let statusChanged = false;
-                        if (this.initialTaskInfo) {
-                            if (title && title !== this.initialTaskInfo.title) titleChanged = true;
-                            const oldDate = this.initialTaskInfo.date || null;
-                            if (newDate !== oldDate) dateChanged = true;
-                            const oldStatus = this.initialTaskInfo.status || 0;
-                            if (status !== oldStatus) statusChanged = true;
-                        } else {
-                            titleChanged = !!title;
-                            dateChanged = !!newDate;
-                        }
-                        if (titleChanged && title) {
-                            setTimeout(() => {
-                                try { this.plugin.handleTitleChange(didaId, title); } catch (t) { }
-                            }, 100);
-                        }
-                        if (dateChanged && newDate) {
-                            setTimeout(() => {
-                                try { this.plugin.handleDateChange(didaId, newDate, newTitle); } catch (t) { }
-                            }, 150);
-                        }
-                        if (statusChanged) void this.plugin.applyLinkedStatus(didaId, status);
-                    }
-                }
-            }
-        } catch (t) { }
-    }
-
-    async checkAndSyncTitleChange() {
-        try {
-            if (this.initialTaskInfo && this.plugin.settings.enableNativeTaskSync) {
-                const info = this.extractTaskInfoFromLine(this.initialTaskInfo.line);
-                if (info && info.didaId === this.initialTaskInfo.didaId && info.title !== this.initialTaskInfo.title) {
-                    if (this.plugin.isTaskActionInProgress) {
-                        setTimeout(() => { this.plugin.handleTitleChange(info.didaId, info.title); }, 1000);
-                    } else {
-                        setTimeout(() => { this.plugin.handleTitleChange(info.didaId, info.title); }, 100);
-                    }
-                }
-            }
-        } catch (t) { }
-    }
-
-    extractTaskInfoFromLine(lineNumber: number) {
-        try {
-            if (this.editor) {
-                const line = this.editor.getLine(lineNumber);
-                if (line) {
-                    const parsed = parseTaskLine(line);
-                    if (parsed && parsed.didaId) {
-                        return { didaId: parsed.didaId, title: parsed.title, line: lineNumber };
-                    }
-                }
-            }
-            return null;
-        } catch (t) {
-            return null;
-        }
     }
 
     renderMainMenu() {

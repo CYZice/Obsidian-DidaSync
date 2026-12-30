@@ -111,6 +111,17 @@ const didaId = "6a24462bc500bf31a90ce7dd";
 }
 
 {
+    for (const isAllDay of [true, false]) {
+        const line = formatTaskLine("- [ ] 跨天", {
+            startDate: "2027-01-04T09:00:00", dueDate: "2027-01-06T16:00:00", isAllDay
+        });
+        assert.ok(line.includes("🛫 2027-01-04 📅 2027-01-06"));
+        assert.equal(parseTaskLine(line)?.title, "跨天");
+        assert.equal(formatTaskLine(line, {}), line);
+    }
+}
+
+{
     const parsed = parseTaskLine("- [ ] 项目任务 ^[Project Alpha] 🔴");
     assert.equal(parsed?.title, "项目任务");
     assert.equal(parsed?.projectName, "Project Alpha");
