@@ -835,9 +835,46 @@
     gap: 6px;
 }
 
-.dida-priority-menu-icon.dida-todo-flag {
-    margin: 0;
-    vertical-align: text-bottom;
+.dida-inline-task {
+    display: inline;
+    font-size: 0.88em;
+    color: var(--text-muted);
+}
+.dida-inline-task button,
+.dida-linked-task button.dida-linked-sidebar {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25em;
+    vertical-align: middle;
+    height: 1.55em;
+    padding: 0 0.2em;
+    background: transparent;
+    box-shadow: none;
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+}
+.cm-line .dida-inline-task + .cm-widgetBuffer + .external-link:empty {
+    display: none;
+}
+.dida-inline-task button {
+    color: var(--text-muted);
+}
+.dida-inline-task button:first-child {
+    color: var(--text-accent);
+}
+.dida-inline-task button:hover,
+.dida-linked-task button.dida-linked-sidebar:hover {
+    background: var(--background-modifier-hover);
+}
+.dida-inline-task svg {
+    display: block;
+    width: 1em;
+    height: 1em;
+}
+.dida-inline-footnote,
+.footnotes:has(.dida-inline-footnote):not(:has(ol > li:not(.dida-inline-footnote))) {
+    display: none;
 }
 
 .dida-todo-actions {
@@ -6550,6 +6587,51 @@ button.dida-calendar-day-subtask-toggle {
 
 .dida-settings-content h3:first-child {
     margin-top: 0;
+}
+.dida-guide-support {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+    padding: 16px;
+    background: var(--background-secondary);
+    border-radius: var(--radius-l);
+    font-size: var(--font-ui-small);
+    line-height: 1.6;
+    color: var(--text-muted);
+}
+.dida-guide-support > div {
+    flex: 1 1 235px;
+}
+.dida-guide-support strong {
+    font-size: var(--font-ui-medium);
+    color: var(--text-normal);
+}
+.dida-guide-feedback {
+    display: flex;
+    gap: 16px;
+    margin-top: 4px;
+}
+.dida-guide-support a.dida-guide-star {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: var(--button-radius);
+    padding: 6px 12px;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+    text-decoration: none;
+    font-weight: var(--font-semibold);
+}
+.dida-guide-star svg {
+    display: block;
+    fill: currentColor;
+    width: 16px;
+    height: 16px;
+}
+.dida-guide-support a.dida-guide-star:hover {
+    background: var(--interactive-accent-hover);
 }
 .dida-note-sync-record {
     cursor: pointer;

@@ -1,3 +1,4 @@
+import { syntaxTree } from "@codemirror/language";
 import { Extension, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { editorInfoField, MarkdownFileInfo, setIcon, setTooltip } from "obsidian";
@@ -53,7 +54,7 @@ function buildDecorations(view: EditorView, onOpen: OpenAction, enabled: () => b
             if (!seen.has(line.number)) {
                 seen.add(line.number);
                 const parsed = parseTaskLine(line.text);
-                if (parsed?.checkbox === " ") {
+                if (parsed?.checkbox === " " && !/code|frontmatter/i.test(syntaxTree(view.state).resolveInner(line.from, 1).name)) {
                     builder.add(line.to, line.to, Decoration.widget({
                         widget: new NativeTaskActionWidget(line.number - 1, !!parsed.didaId, onOpen, t),
                         side: 1

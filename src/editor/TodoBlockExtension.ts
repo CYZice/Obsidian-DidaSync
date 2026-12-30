@@ -1,3 +1,4 @@
+import { renderLinkedTasks } from "./LinkedTaskDisplay";
 import { Prec, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { editorInfoField, MarkdownPostProcessorContext, setIcon, TFile } from "obsidian";
@@ -36,34 +37,8 @@ class BlockActions extends WidgetType {
     }
 }
 
-// Keep the Markdown priority tokens intact for native sync and plain-text export.
-function renderPriorities(container: Element, plugin: DidaSyncPlugin) {
-    const priorities = {
-        "🔴": ["high", "taskView.priorityHigh"],
-        "🟡": ["medium", "taskView.priorityMedium"],
-        "🔵": ["low", "taskView.priorityLow"]
-    } as const;
-    container.querySelectorAll('li.task-list-item a[href^="obsidian://dida-task?didaId="]').forEach(link => {
-        const suffix = link.nextSibling;
-        if (suffix?.nodeType !== Node.TEXT_NODE) return;
-        const text = suffix.textContent || "";
-        const match = /(?:^|\s)(🔴|🟡|🔵|⚪)(?=\s*(?:🔁|$))/u.exec(text);
-        if (!match) return;
-        const icon = match[1];
-        const end = match.index + match[0].length;
-        const rest = (suffix as Text).splitText(end);
-        suffix.textContent = text.slice(0, end - icon.length);
-        if (icon === "⚪") return;
-        const [kind, key] = priorities[icon];
-        const flag = createSpan({ cls: "dida-priority-menu-icon dida-priority-menu-icon-" + kind,
-            attr: { "aria-label": plugin.t(key), role: "img" } });
-        flag.addClass("dida-todo-flag");
-        setIcon(flag, "flag");
-        rest.before(flag);
-    });
-}
-
 export function addTodoPreviewActions(plugin: DidaSyncPlugin, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
+    renderLinkedTasks(el, plugin);
     const title = el.querySelector(".callout-title");
     if (!title || title.querySelector(".dida-todo-actions")) return;
     const info = ctx.getSectionInfo(el);
@@ -73,7 +48,6 @@ export function addTodoPreviewActions(plugin: DidaSyncPlugin, el: HTMLElement, c
     const block = parseDidaSyncBlocks(lines, plugin.settings.taskNoteSyncTargetBlockHeader)
         .find(item => item.lineIndex === info.lineStart && item.isCallout);
     if (block) {
-        renderPriorities(el, plugin);
         title.appendChild(new BlockActions(plugin, file, block.lineIndex).toDOM());
     }
 }
@@ -111,7 +85,7 @@ function addLiveActions(view: EditorView, plugin: DidaSyncPlugin, blocks: Header
         const line = doc.lineAt(view.posAtDOM(title.closest(".cm-callout")!)).number - 1;
         const existing = title.querySelector<HTMLElement>(".dida-todo-actions");
         const managed = blocks.some(b => b.lineIndex === line && b.isCallout);
-        if (managed) renderPriorities(title.parentElement!, plugin);
+        renderLinkedTasks(title.parentElement!, plugin);
         if (managed && existing?.dataset.line === String(line)) return;
         existing?.remove();
         if (!managed) return;

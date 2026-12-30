@@ -20,7 +20,9 @@ Enable **Native task sync** under Sync settings. Use a normal `- [ ]` task in Ma
 
 With native task sync enabled, check or reopen a task, or edit its title, date or priority in a journal, project note or weekly report. Other references with the same Dida ID update too. Keep the task link intact. Matching titles alone never link tasks. Removing one reference does not prompt you to delete the remote task while other references remain.
 
-Click **🔗Dida** in a todo block to edit the title, description, date, priority and list without opening the sidebar.
+In Live Preview or Reading view, click the link icon to edit the task. Click the date, flag, or folder to change the schedule, priority, or list, then choose **Save**. Ctrl-click the link (Cmd-click on macOS) to show the task in the sidebar. The sidebar button in the editor saves your changes before opening the task there.
+
+The icons only change how the task looks. Move the cursor into the fields in Live Preview or switch to Source mode to edit the original Markdown.
 
 When **Create subtasks from indentation** is enabled, indented checkboxes become subtasks of the nearest preceding checkbox with less indentation and inherit the parent's project. Sync or link each parent before creating its children; if the parent has no Dida link yet, or the child explicitly names a different project, DidaSync stops instead of creating an inconsistent task.
 

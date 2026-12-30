@@ -1,6 +1,6 @@
 {
     "name": "obsidian-didasync",
-    "version": "1.11.0",
+    "version": "1.11.1",
     "description": "Sync tasks between Dida365 or TickTick and your notes.",
     "main": "main.js",
     "scripts": {
@@ -52,6 +52,7 @@
     "author": "CYZice",
     "license": "MIT",
     "devDependencies": {
+        "@codemirror/language": "6.10.8",
         "@types/node": "^16.11.26",
         "@typescript-eslint/eslint-plugin": "^5.29.0",
         "@typescript-eslint/parser": "^5.29.0",

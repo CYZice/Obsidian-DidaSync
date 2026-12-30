@@ -2,36 +2,20 @@
 
 <p align="center"><b>Sync tasks between Obsidian and Dida365 or TickTick.</b></p>
 
-<p align="center">
-
-A task sync plugin for Obsidian that brings your Dida365 or TickTick tasks into your notes, with timeline, time block, Pomodoro, and sidebar management views.
-
-</p>
+<p align="center">Capture a task on your phone, schedule it in Obsidian, and check it off in your daily note or on a Canvas board.</p>
 
 <p align="center"><a href="https://github.com/CYZice/Obsidian-DidaSync/stargazers">
-
 <img src="https://img.shields.io/github/stars/CYZice/Obsidian-DidaSync?style=flat-square&color=6c5ce7" alt="GitHub Stars">
-
 </a>
-
 <a href="https://github.com/CYZice/Obsidian-DidaSync/releases/latest">
-
 <img src="https://img.shields.io/github/v/release/CYZice/Obsidian-DidaSync?style=flat-square&color=00b894" alt="Latest Release">
-
 </a>
-
 <a href="https://github.com/CYZice/Obsidian-DidaSync/releases">
-
 <img src="https://img.shields.io/github/downloads/CYZice/Obsidian-DidaSync/total?style=flat-square&color=0984e3" alt="Downloads">
-
 </a>
-
 <a href="https://github.com/CYZice/Obsidian-DidaSync/blob/main/LICENSE">
-
 <img src="https://img.shields.io/github/license/CYZice/Obsidian-DidaSync?style=flat-square&color=636e72" alt="License">
-
 </a>
-
 </p>
 
 <p align="center">
@@ -42,9 +26,9 @@ A task sync plugin for Obsidian that brings your Dida365 or TickTick tasks into 
 
 ## Why DidaSync
 
-- Faster sync: keep tasks synchronized between Obsidian and Dida365 / TickTick.
-- More native visualization: manage work with sidebar, time block, timeline, and Pomodoro views.
-- Smarter task workflows: use native task sync, task-to-note export, Markdown backlinks, and optional MCP integration.
+- Link the same task in your daily note and project plan. Check it off once to update both.
+- Plan your day in the sidebar or open the calendar alongside a note in the main workspace.
+- Drag individual tasks into a note or insert a filtered list that refreshes as you work.
 
 ## Product Overview
 
@@ -57,11 +41,11 @@ A task sync plugin for Obsidian that brings your Dida365 or TickTick tasks into 
 
 | Capability | Description |
 |---------|-------------|
-| 🔄 **Two-way Sync And Native Task Flow** | Sync task status, content, and details between Obsidian and Dida365 / TickTick, and create or update tasks from native `- [ ]` syntax. |
+| 🔄 **Two-way task sync** | Create or link a checkbox in Markdown or a Canvas text card. Completing or reopening the task updates its other references. |
 | 🗓️ **Multi-view Task Management** | Use the sidebar or run **DidaSync: Open task view in main workspace** for a wider view of your tasks, time blocks, calendar, and Pomodoro timer. |
 | 🌲 **Task Structure Management** | Organize tasks with nested subtasks, drag reordering, drag-to-parent nesting, and cross-project moves. |
 | ✅ **Completed Task Review** | View completed tasks by time range to support reviews, reporting, and summaries. |
-| 📝 **Note Integration** | Drag tasks into Markdown or choose **Insert to-do block** in the editor context menu to filter tasks by date, list, tag, or title. [How it works](./docs/USER_GUIDE_EN.md#write-tasks-to-notes) |
+| 📝 **Note integration** | [Write tasks to notes](./docs/USER_GUIDE_EN.md#write-tasks-to-notes) or sync each Dida note as a Markdown file. Enable **Sync note titles and filenames** to keep renames in sync. |
 | 🤖 **MCP / AI Integration** | Optionally expose a local MCP service so AI tools can read, create, update, and schedule tasks. |
 
 ## Quick Start
@@ -73,25 +57,23 @@ A task sync plugin for Obsidian that brings your Dida365 or TickTick tasks into 
 
 ## Common Workflows
 
-### 1. Use Native Obsidian Task Syntax `- [ ]`
+### Link tasks in notes and Canvas
 
-1. Enable **Settings -> DidaSync -> Sync Settings -> Enable Native Task Sync**.
-2. Type native Obsidian task syntax such as `- [ ] ` in a Markdown document.
-3. DidaSync opens an action menu for creating, linking, or enriching the task with dates and details.
-4. After sync, the line gets a Dida link appended, and later checking `- [x]` can also update the remote task status.
+1. Turn on **Settings → DidaSync → Sync → Enable native task sync**.
+2. Type `- [ ] ` in a note to open the action menu. In a Canvas text card, click the plus at the end of the task line.
+3. Create a task or link an existing one. Check or reopen it in either place. Canvas changes sync when the board saves.
+4. To create a subtask in Markdown, enable **Create subtasks from indentation**, link the parent, then indent a checkbox below it and choose **Insert/create Dida task**.
 
-### 2. Organize Nested Subtasks And Drag Structure
+### Organize subtasks and move tasks between lists
 
 1. Expand a parent task in the sidebar task list.
 2. Drag a task above or below another task to reorder it.
 3. Drag a task under a parent task to turn it into a nested subtask.
 4. Drag a task onto another project header or container to move it across projects.
 
-Organize complex task structures more naturally inside Obsidian and sync the result back to Dida365 or TickTick.
+### Insert a to-do block
 
-### 3. Insert a to-do block
-
-Right-click in a Markdown note and choose **Insert to-do block**, or run the command from the command palette. For a project, choose **All open tasks (any date)** and a list. Expand **Tags and keywords** to narrow the results. Use the gear on the block to edit the filter, or drag a task into the block to keep it there even when the filter changes.
+Right-click in a Markdown note and choose **Insert to-do block**, or run the command from the command palette. For a daily note, select **Today**. With automatic sync enabled, opening the note refreshes the block at the configured sync interval. For a project, choose **All open tasks (any date)** and a list. Expand **Tags and keywords** to narrow the results. Use the gear on the block to edit the filter, or drag a task into the block to keep it there even when the filter changes.
 
 For a separate daily, weekly, monthly, yearly, or custom summary, choose **DidaSync: Create summary note** from the command palette. Configure the destination folder and path patterns in **Settings → DidaSync → Sync**.
 
@@ -119,9 +101,9 @@ You can drag tasks from the sidebar task list directly into any Obsidian editor:
 - [ ] Digital logic notes [🔗Dida](obsidian://dida-task?didaId=xxxx) 📅 2026-05-25
 ```
 
-This lets you check the task inside the note and jump back to the linked Dida task.
+Click the link icon to edit the title, description, dates, priority, or list. Ctrl-click (Cmd-click on macOS) to show the task in the sidebar. With native task sync enabled, editing the title, dates, or priority in one note updates other notes linked to the same task.
 
-### 4. View Completed Tasks
+### View completed tasks
 
 1. Open the filter menu in the search box at the top of the sidebar task list.
 2. Click `Completed tasks`.
@@ -143,7 +125,7 @@ If port `8080` is occupied, the local OAuth callback server usually cannot start
 
 ## MCP / AI Plugin Usage
 
-Enable **Settings -> DidaSync -> Advanced/Reset -> MCP Service**, then add this configuration to an MCP-compatible AI plugin:
+On desktop, enable the service under **Settings → DidaSync → MCP**, then add this configuration to an MCP-compatible AI plugin:
 
 ```json
 {
@@ -194,7 +176,7 @@ Exclude `.obsidian/plugins/didasync/data.json` from vault sync (for example, in 
 
 ## Support
 
-If DidaSync is helpful, consider starring the repository or opening an issue to help improve it.
+If DidaSync is helpful, consider [starring the repository](https://github.com/CYZice/Obsidian-DidaSync). Use GitHub Issues to report a bug or suggest a feature.
 
 <p align="center">
 

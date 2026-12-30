@@ -6,12 +6,14 @@ import { DatePickerModal } from "./DatePickerModal";
 import { TaskDetailMenu } from "../TaskDetailMenu";
 import { detailField, renderDetailDate } from "../views/taskDetailFields";
 
+export type LinkedField = "date" | "priority" | "project";
+
 export class LinkedTaskModal extends Modal {
     private menu = new TaskDetailMenu();
     private resize?: ResizeObserver;
     private picker?: DatePickerModal;
 
-    constructor(private plugin: DidaSyncPlugin, private task: DidaTask, private anchor?: DOMRect) {
+    constructor(private plugin: DidaSyncPlugin, private task: DidaTask, private anchor?: DOMRect, private field?: LinkedField) {
         super(plugin.app);
     }
 
@@ -20,8 +22,14 @@ export class LinkedTaskModal extends Modal {
         this.modalEl.addClass("dida-linked-task");
         this.modalEl.setAttribute("aria-label", plugin.t("linkedTask.edit"));
         this.containerEl.addClass("dida-linked-container");
-        const title = detailField(contentEl.createDiv("dida-task-detail-header"), task.title,
+        const header = contentEl.createDiv("dida-task-detail-header");
+        const title = detailField(header, task.title,
             plugin.t("taskView.detailTitlePlaceholder"), true);
+        const sidebar = header.createEl("button", {
+            cls: "clickable-icon dida-linked-sidebar",
+            attr: { "aria-label": plugin.t("linkedTask.sidebar") }
+        });
+        setIcon(sidebar, "panel-right-open");
         const body = task.kind === "CHECKLIST" ? "desc" : "content";
         const originalDescription = task[body] || "";
         const description = detailField(contentEl.createDiv("dida-task-detail-content"), originalDescription,
@@ -44,7 +52,10 @@ export class LinkedTaskModal extends Modal {
                     isAllDay, repeatFlag: repeatFlag || ""
                 };
                 renderDetailDate(plugin, date, schedule, task.status);
-            }, date, plugin, null, { initialSchedule: schedule || task });
+            }, date, plugin, null, {
+                initialSchedule: schedule || task,
+                scopeElement: this.containerEl
+            });
             this.picker.open();
         };
         let rank = task.priority || 0;
@@ -95,13 +106,13 @@ export class LinkedTaskModal extends Modal {
             modal.addClass("is-anchored");
             this.resize.observe(modal);
         }
-        save.onclick = async () => {
+        const finish = async (showSidebar: boolean) => {
             if (!title.value.trim()) {
                 title.focus();
                 new Notice(plugin.t("notice.taskTitleEmpty"));
                 return;
             }
-            save.disabled = true;
+            save.disabled = sidebar.disabled = true;
             try {
                 const patch: Partial<DidaTask> = { ...schedule };
                 if (title.value.trim() !== task.title) patch.title = title.value.trim();
@@ -110,13 +121,25 @@ export class LinkedTaskModal extends Modal {
                     patch[body] = description.value;
                     if (task.items?.length) patch.content = patch.desc = description.value;
                 }
-                await plugin.saveLinkedTask(task, patch, selected !== original ? selected : undefined);
+                if (Object.keys(patch).length || selected !== original) {
+                    await plugin.saveLinkedTask(task, patch, selected !== original ? selected : undefined);
+                }
                 this.close();
+                if (showSidebar) plugin.openTaskDetails(task.didaId, undefined, "sidebar");
             } catch (error) {
-                save.disabled = false;
+                save.disabled = sidebar.disabled = false;
                 new Notice(error instanceof Error ? error.message : plugin.t("notice.syncFailed"));
             }
         };
+        save.onclick = () => finish(false);
+        sidebar.onclick = () => finish(true);
+        const field = this.field;
+        if (field) {
+            // Anchor the picker after the first resize has positioned the dialog.
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (contentEl.isConnected) ({ date, priority, project })[field].click();
+            }));
+        }
     }
 
     onClose() {

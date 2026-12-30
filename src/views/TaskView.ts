@@ -1809,6 +1809,7 @@ export class TaskView extends ItemView {
         const list = container.createDiv("dida-completed-inline-list");
         tasks.forEach((task) => {
             const item = list.createDiv("dida-task-item dida-completed-task-item");
+            item.dataset.taskId = task.id;
             const mainRow = item.createDiv("dida-task-main-row");
             const leftContent = mainRow.createDiv("dida-task-left-content");
             const checkbox = leftContent.createEl("input", { type: "checkbox" });
@@ -2087,7 +2088,36 @@ export class TaskView extends ItemView {
         }
     }
 
-    async renderTaskList(options: { preserveSearch?: boolean } = {}) {
+    async revealLinkedTask(task: DidaTask) {
+        const completed = task.status === 2;
+        this.isPomodoroVisible = false;
+        this.viewMode = "task";
+        this.taskStatusFilter = completed ? "completed" : "active";
+        if (completed) {
+            this.searchQuery = "";
+            if (task.completedTime) {
+                const day = new Date(task.completedTime);
+                day.setHours(0, 0, 0, 0);
+                const startDate = this.plugin.formatDidaDateTime(day);
+                day.setHours(23, 59, 59, 999);
+                this.completedTasksQuery = { startDate, endDate: this.plugin.formatDidaDateTime(day) };
+            }
+        } else if (!this.taskMatchesCurrentFilters(task, this.plugin.resolveTaskProjectInfo(task).name)) {
+            this.searchQuery = "";
+            this.dateFilter = null;
+        }
+        await this.renderTaskList({ reveal: task });
+        const row = this.containerEl.querySelector<HTMLElement>(`.dida-task-item[data-task-id="${CSS.escape(task.id)}"]`);
+        if (!row) {
+            new Notice(this.t("linkedTask.hidden"));
+            return;
+        }
+        if (completed) this.toggleCompletedTaskDetails(row, task);
+        else this.toggleTaskDetails(row, task, "task-tab", false);
+        row.scrollIntoView({ block: "nearest" });
+    }
+
+    async renderTaskList(options: { preserveSearch?: boolean; reveal?: DidaTask } = {}) {
         this.taskDetailMenu.close();
         this.monthPreviewObserver?.disconnect();
         this.monthPreviewObserver = undefined;
@@ -2300,7 +2330,7 @@ export class TaskView extends ItemView {
                                 id: project.id,
                                 isArchived: project.isArchived === true,
                                 isLocalOnly: project.isLocalOnly === true
-                            }, this.t("common.untitledTask"));
+                            });
                         }
                     });
                 }
@@ -2338,7 +2368,20 @@ export class TaskView extends ItemView {
                 const matchedTaskKeys = filterSets.matchedTaskKeys;
                 const renderableTaskKeys = filterSets.renderableTaskKeys;
                 const shouldForceExpandMatches = this.hasActiveTaskFilter();
-                const forceExpandedTaskKeys = shouldForceExpandMatches ? renderableTaskKeys : null;
+                const forceExpandedTaskKeys = shouldForceExpandMatches ? renderableTaskKeys : new Set<string>();
+                let revealProject: string | undefined;
+                if (options.reveal && !shouldForceExpandMatches) {
+                    // Expand only this path, without changing saved collapse preferences.
+                    let current = options.reveal;
+                    while (current.parentId) {
+                        const parent = taskByKey.get(current.parentId);
+                        const key = getDidaTaskTreeKey(parent);
+                        if (!key || forceExpandedTaskKeys.has(key)) break;
+                        forceExpandedTaskKeys.add(key);
+                        current = parent;
+                    }
+                    revealProject = this.plugin.resolveTaskProjectInfo(current).name;
+                }
 
                 matchedTasks.forEach((task) => {
                     const root = this.resolveVisibleRootTask(task as DidaTask, taskByKey);
@@ -2508,7 +2551,7 @@ export class TaskView extends ItemView {
                             .catch((error: any) => new Notice(error?.message || this.t("taskView.moveFailed")));
                     });
 
-                    if (!this.searchQuery && !this.dateFilter && this.plugin.settings.projectCollapsedStates[projectName]) {
+                    if (projectName !== revealProject && !this.searchQuery && !this.dateFilter && this.plugin.settings.projectCollapsedStates[projectName]) {
                         tasksContainer.classList.add("collapsed");
                         projectHeader.classList.add("collapsed");
                     }
@@ -2518,7 +2561,7 @@ export class TaskView extends ItemView {
                     });
                 }
             }
-            if (expandedTaskId) {
+            if (expandedTaskId && !options.reveal) {
                 const task = tasks.find(task => task.id === expandedTaskId);
                 const item = taskListContainer.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(expandedTaskId)}"]`);
                 if (item && task) this.toggleTaskDetails(item, task, "task-tab", false);

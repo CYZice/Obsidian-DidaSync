@@ -5,6 +5,7 @@ import { DidaApiClient } from './api/DidaApiClient';
 import { RRuleParser } from './core/RRuleParser';
 import { addTodoPreviewActions, createTodoBlockExtension } from './editor/TodoBlockExtension';
 import { cardTarget, CardTarget, openBoards, replaceCardLine } from "./editor/CanvasTasks";
+import { linkedTaskDisplay } from './editor/LinkedTaskDisplay';
 import { createNativeTaskActionExtension } from './editor/NativeTaskActionExtension';
 import { TaskNoteSyncManager } from './managers/TaskNoteSyncManager';
 import { NativeTaskSyncManager } from './managers/NativeTaskSyncManager';
@@ -15,7 +16,7 @@ import { UnifiedSyncEngine } from './sync/UnifiedSyncEngine';
 import { LocalDeletionTracker } from './sync/LocalDeletionTracker';
 import { DIDA_SKILL_DOC } from './skills/dida-skill-doc';
 import { AddTaskModal } from './modals/AddTaskModal';
-import { LinkedTaskModal } from './modals/LinkedTaskModal';
+import { LinkedTaskModal, type LinkedField } from './modals/LinkedTaskModal';
 import { CompletedTasksModal } from './modals/CompletedTasksModal';
 import { ProjectCreateModal } from './modals/ProjectCreateModal';
 import { ProjectDeleteConfirmModal } from './modals/ProjectDeleteConfirmModal';
@@ -152,6 +153,7 @@ export default class DidaSyncPlugin extends Plugin {
         this.syncManager.attachUnifiedSyncEngine(this.unifiedSyncEngine);
         this.repeatTaskManager = new RepeatTaskManager(this);
         this.taskNoteSyncManager = new TaskNoteSyncManager(this.app, this);
+        this.registerEditorExtension(linkedTaskDisplay(this));
         this.registerEditorExtension(createTodoBlockExtension(this));
         this.registerMarkdownPostProcessor((el, ctx) => addTodoPreviewActions(this, el, ctx));
         this.registerEditorExtension(createNativeTaskActionExtension((info, lineNumber) => {
@@ -2316,7 +2318,7 @@ export default class DidaSyncPlugin extends Plugin {
     }
 
     // View Management
-    async openTaskViewWithCache(target: "sidebar" | "main" = "sidebar") {
+    async openTaskViewWithCache(target: "sidebar" | "main" = "sidebar", reveal?: DidaTask) {
         const workspace = this.app.workspace;
         const leaves = workspace.getLeavesOfType(TASK_VIEW_TYPE);
         const main = target === "main";
@@ -2331,6 +2333,10 @@ export default class DidaSyncPlugin extends Plugin {
         }
         this._cachedTaskLeaf = leaf;
         await workspace.revealLeaf(leaf);
+        if (reveal && leaf.view instanceof TaskView) {
+            await leaf.view.revealLinkedTask(reveal);
+            return;
+        }
         await this.requestRecoverySync({ requireAutoSync: false });
     }
 
@@ -2657,7 +2663,7 @@ export default class DidaSyncPlugin extends Plugin {
             if (!id) return;
             event.preventDefault();
             event.stopPropagation();
-            this.openTaskDetails(id, link.getBoundingClientRect());
+            this.openTaskDetails(id, link.getBoundingClientRect(), event.ctrlKey || event.metaKey ? "sidebar" : undefined);
         }, true);
         let openRefresh: number | undefined;
         this.register(() => window.clearTimeout(openRefresh));
@@ -3304,11 +3310,15 @@ export default class DidaSyncPlugin extends Plugin {
         await this.saveSettings();
     }
 
-    openTaskDetails(didaId: string, anchor?: DOMRect) {
+    openTaskDetails(didaId: string, anchor?: DOMRect, field?: LinkedField | "sidebar") {
         const task = this.settings.tasks.find(t => t.didaId === didaId)
             || this.settings.completedTasks.find(t => t.didaId === didaId);
         if (!task) return new Notice(this.t("error.taskNotFound"));
-        new LinkedTaskModal(this, task, anchor).open();
+        if (field === "sidebar") {
+            void this.openTaskViewWithCache("sidebar", task);
+            return;
+        }
+        new LinkedTaskModal(this, task, anchor, field).open();
     }
 
     async saveLinkedTask(task: DidaTask, patch: Partial<DidaTask>, projectId?: string) {
