@@ -95,6 +95,13 @@ async function testUnifiedEngineScopeIsolation() {
     assert.equal(tasksOnly.outcome, "success");
     assert.equal(taskRuns, 2);
     assert.equal(noteRuns, 1);
+
+    const taskRequest = engine.run({ source: "manual", scope: "tasks" });
+    const renameRequest = engine.run({ source: "auto", scope: "notes", silent: true });
+    assert.equal(engine.getState().queued, true);
+    await Promise.all([taskRequest, renameRequest]);
+    assert.equal(taskRuns, 3);
+    assert.equal(noteRuns, 2, "an automatic note request runs after the active task sync");
 }
 
 async function testPersistentOutboxState() {

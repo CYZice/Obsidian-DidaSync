@@ -1,4 +1,4 @@
-import { buildCalendarMonthGrid, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarWeekRange, getCalendarYearRange, groupTasksByCalendarDate } from "../src/calendarMonth";
+import { buildCalendarMonthGrid, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarWeekRange, getCalendarYearRange, groupTopLevelCalendarTasksByDate } from "../src/calendarMonth";
 import { DidaTask } from "../src/types";
 
 function assertEqual(actual: unknown, expected: unknown, message: string) {
@@ -46,14 +46,17 @@ const yearRange = getCalendarYearRange(june2026);
 assertEqual(yearRange.startDate.toISOString(), new Date(2026, 0, 1, 0, 0, 0, 0).toISOString(), "year range start");
 assertEqual(yearRange.endDate.toISOString(), new Date(2026, 11, 31, 23, 59, 59, 999).toISOString(), "year range end");
 
-const pendingByDate = groupTasksByCalendarDate([
+const pendingByDate = groupTopLevelCalendarTasksByDate([
     task({ id: "a", startDate: new Date(2026, 5, 10, 9).toISOString() }),
-    task({ id: "b", dueDate: new Date(2026, 5, 11, 18).toISOString() })
+    task({ id: "b", dueDate: new Date(2026, 5, 11, 18).toISOString() }),
+    task({ id: "same-day-child", parentId: "a", startDate: new Date(2026, 5, 10, 11).toISOString() }),
+    task({ id: "other-day-child", parentId: "a", startDate: new Date(2026, 5, 13, 11).toISOString() })
 ]);
-assertEqual(pendingByDate.get("2026-06-10")?.length, 1, "pending task uses startDate");
+assertEqual(pendingByDate.get("2026-06-10")?.length, 1, "only the parent counts when both are scheduled on the same day");
 assertEqual(pendingByDate.get("2026-06-11")?.length, 1, "pending task falls back to dueDate");
+assertEqual(pendingByDate.get("2026-06-13"), undefined, "an independently scheduled child does not appear in calendar overviews");
 
-const completedByDate = groupTasksByCalendarDate([
+const completedByDate = groupTopLevelCalendarTasksByDate([
     task({
         id: "c",
         status: 2,
@@ -77,13 +80,13 @@ const dedupedCompletedCache = dedupeCalendarTasks([
         id: "cached-completed",
         didaId: "remote-completed",
         status: 2,
-        parentId: "parent-remote",
-        completedTime: "2026-06-20T10:00:00+0800"
+        completedTime: new Date(2026, 5, 20, 10).toISOString()
     })
 ]);
 assertEqual(dedupedCompletedCache.length, 1, "completed cache conflict is still deduped");
 assertEqual(dedupedCompletedCache[0].id, "cached-completed", "completed cache with valid completedTime wins over incomplete local record");
 assertEqual(dedupedCompletedCache[0].parentId, "parent-remote", "subtask structure survives completed cache dedupe");
+assertEqual(groupTopLevelCalendarTasksByDate(dedupedCompletedCache, true).size, 0, "cached child does not reappear as a completed root");
 
 const dedupedCompletedBothDated = dedupeCalendarTasks([
     task({

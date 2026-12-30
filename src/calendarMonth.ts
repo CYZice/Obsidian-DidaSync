@@ -82,9 +82,13 @@ export function dedupeCalendarTasks(tasks: DidaTask[]): DidaTask[] {
         if (key && indexesByKey.has(key)) {
             const existingIndex = indexesByKey.get(key)!;
             const existing = result[existingIndex];
-            if (getCalendarTaskCompletenessScore(task) > getCalendarTaskCompletenessScore(existing)) {
-                result[existingIndex] = task;
-            }
+            const [preferred, other] = getCalendarTaskCompletenessScore(task) > getCalendarTaskCompletenessScore(existing)
+                ? [task, existing]
+                : [existing, task];
+            // A completed record can have a timestamp without carrying the parent link.
+            result[existingIndex] = !preferred.parentId && other.parentId
+                ? { ...preferred, parentId: other.parentId }
+                : preferred;
             return;
         }
         if (key) indexesByKey.set(key, result.length);
@@ -129,9 +133,10 @@ function getCalendarTaskCompletenessScore(task: DidaTask): number {
         + collectionScore;
 }
 
-export function groupTasksByCalendarDate(tasks: DidaTask[], completed = false): Map<string, DidaTask[]> {
+export function groupTopLevelCalendarTasksByDate(tasks: DidaTask[], completed = false): Map<string, DidaTask[]> {
     const grouped = new Map<string, DidaTask[]>();
     tasks.forEach((task) => {
+        if (task.parentId) return;
         const date = getCalendarTaskDate(task, completed);
         if (!date) return;
         const key = getCalendarDateKey(date);

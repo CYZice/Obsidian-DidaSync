@@ -10,21 +10,39 @@ Enable automatic sync under **Settings → DidaSync → Sync** for daily use.
 
 ## Manage tasks
 
+For a wider calendar or schedule, choose **Open task view in main workspace** from the sidebar tab menu or command palette. Running it again focuses the existing tab. The sidebar stays available.
+
 The sidebar lets you create, edit, complete, reorder, and move tasks between projects. Drag a task under another task to make it a subtask. Dates, reminders, priorities, and repeat rules are synchronized in both directions.
 
 ## Native Obsidian tasks
 
 Enable **Native task sync** under Sync settings. Use a normal `- [ ]` task in Markdown, then run **Insert/create Dida task** to create or link it. Checking the task later updates the remote task.
 
+Check or reopen a task in your journal, project note, or weekly report to update every checkbox linked to the same Dida ID. The sidebar can stay closed. Removing one reference does not prompt you to delete the remote task while other references remain.
+
 When **Create subtasks from indentation** is enabled, indented checkboxes become subtasks of the nearest preceding checkbox with less indentation and inherit the parent's project. Sync or link each parent before creating its children; if the parent has no Dida link yet, or the child explicitly names a different project, DidaSync stops instead of creating an inconsistent task.
 
 ## Write tasks to notes
 
-Run **Sync tasks to note** and choose a day, week, month, year, or custom range. Select the project scope and destination folder. DidaSync writes a Markdown summary using the configured block and path patterns.
+Open a note and choose **Insert to-do block** from the editor context menu, the list-plus ribbon button, or the command palette. Choose dates and lists to insert native Markdown checkboxes.
+
+- Use a fixed date or range for journals. When DidaSync recognizes the note’s date, it selects that period by default.
+- Use **Today** or **This week** for a rolling dashboard. With automatic sync on, opening a note refreshes its new-format blocks once per configured interval, or sooner if the day changes. Successful task syncs also refresh blocks in the active note. Use each block’s buttons to refresh it or edit filters.
+- Choose **Refresh all blocks** from the editor context menu or command palette to update the current note, including legacy blocks. If a query fails, its block stays unchanged while the others refresh.
+- For a project, choose **All open tasks (any date)** and pick a list. This includes undated tasks. To review completed work, select a date or range and turn on **Include completed tasks**.
+- Expand **Tags and keywords** to search and select tags. Tasks must match any selected tag as well as the date, list and title filters. Type a keyword in **Keyword** to match titles containing that text.
+- Drag tasks from the sidebar or select and drag whole Markdown task lines in the editor. Manually added tasks stay when filters change. Moving a local checkbox does not create a remote task.
+- Choose **DidaSync: Create summary note** from the command palette to write a separate daily, weekly, monthly, yearly, or custom summary using your configured path patterns.
+
+Legacy inline configurations support manual refresh. Editing and saving a legacy block moves its configuration into a hidden comment. Ordinary unconfigured callouts stay untouched.
+
+Legacy blocks accept `"task_name":".*meeting.*"` as a title regex. Saving converts it to `titleRegex`. Use only one of `task_name`, `titleRegex` and `titleContains`.
 
 ## Sync Dida notes
 
 Enable **Dida note sync**, select projects, and choose a destination folder. Run **Sync Dida notes to Obsidian**. Each remote NOTE is stored as a Markdown file that can be edited locally and synchronized again.
+
+Turn on **Sync note titles and filenames** to name each file after the Dida title. On the next sync, the plugin removes the ID suffix and the title heading it previously added to the body. Duplicate names get numbered suffixes. Renames sync in both directions. If both sides choose different titles before a sync, use **Overwrite local with the remote version** or **Update remote with the local version** on the note record. Turning the setting off restores the original file format and naming convention on the next sync. [Title and filename sync](NOTE_SYNC_RENAME_EN.md)
 
 ## Calendar, time blocks, and Pomodoro
 

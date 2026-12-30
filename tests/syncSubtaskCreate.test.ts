@@ -49,6 +49,7 @@ async function run() {
         },
         saveSettingsCalls: 0,
         async saveSettings() { this.saveSettingsCalls++; },
+        notifyRemoteTaskCompleted() { },
         apiClient: {
             buildApiUrl,
             async getCompletedTasks() { return []; },
@@ -326,22 +327,22 @@ async function run() {
             syncConsistencyMeta: {}
         },
         isNoteSyncTaskLike() { return false; },
-        nativeTaskSyncManager: {
-            detectNativeTasks() {
-                return [{ hasLink: true, didaId: "deletedremote", isCompleted: false, lineNumber: 0 }];
-            }
-        },
+        taskNoteSyncManager: { editorFor() { return undefined; } },
         app: {
             vault: {
-                getMarkdownFiles() { return [{ path: "Daily.md" }]; },
-                async read() { return deletedMarkdown; },
-                async modify(_file: any, content: string) { deletedMarkdown = content; }
+                getMarkdownFiles() { return [{ path: "Daily.md", stat: { mtime: 1 } }]; },
+                async cachedRead() { return deletedMarkdown; },
+                async process(_file: any, update: (content: string) => string) { return deletedMarkdown = update(deletedMarkdown); }
             }
         },
         async saveSettings() { }
     };
+    const { NativeTaskSyncManager } = require("../src/managers/NativeTaskSyncManager");
+    Object.defineProperty(globalThis, "navigator", { value: { onLine: true }, configurable: true });
+    (globalThis as any).window = { addEventListener() {} };
+    deletedPlugin.nativeTaskSyncManager = new NativeTaskSyncManager(deletedPlugin);
     await new SyncManager(withTestTranslator(deletedPlugin, "zh")).markCompletedNativeTasksWithLinks([]);
-    assert.equal(deletedMarkdown, "> - [ ] 云端已删除 ⚪ 🗑️");
+    assert.equal(deletedMarkdown, "> - [ ] 云端已删除 🗑️");
     assert.equal(deletedPlugin.settings.tasks.length, 0);
 
     const convertedNotePlugin: any = {
@@ -421,7 +422,7 @@ async function run() {
             return !this.isNoteSyncTaskLike(task);
         },
         nativeTaskSyncManager: {
-            detectNativeTasks() { return []; }
+            async projectStatuses() { return 0; }
         },
         app: {
             vault: {

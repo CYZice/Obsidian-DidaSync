@@ -3,6 +3,18 @@ import { translateDefault, Translator } from "../i18n";
 import { ensureTaskCompletedTime, normalizeRemoteCompletedTime } from "../taskCompletion";
 import { DidaTask } from "../types";
 
+function applyRemoteCompletion(task: DidaTask, remote: Partial<DidaTask> | undefined, now: Date): string | null {
+    const completedTime = normalizeRemoteCompletedTime(remote?.completedTime);
+    task.remoteDeleted = false;
+    task.status = 2;
+    task.completed = true;
+    task.completedTime = completedTime;
+    ensureTaskCompletedTime(task);
+    if (Array.isArray(remote?.items)) task.items = remote.items;
+    task.updatedAt = now.toISOString();
+    return completedTime;
+}
+
 export type RemoteTaskVerification =
     | { kind: "completed"; data?: any }
     | { kind: "not_found" }
@@ -19,6 +31,8 @@ interface MissingTaskVerificationOptions {
     getMeta(didaId: string): ReverseCompletionMeta;
     verifyTask(task: DidaTask): Promise<RemoteTaskVerification>;
     verifyBudget: { value: number };
+    /** Called when a task is discovered to be completed on the Dida side. */
+    onRemoteCompleted?: (task: DidaTask, completedTime: string | null) => void;
     now?: Date;
 }
 
@@ -48,11 +62,8 @@ export async function verifyMissingRemoteTask(task: DidaTask, options: MissingTa
         return false;
     }
     if (result.kind === "completed") {
-        task.remoteDeleted = false;
-        task.status = 2;
-        task.completedTime = normalizeRemoteCompletedTime(result.data?.completedTime);
-        ensureTaskCompletedTime(task);
-        task.updatedAt = now.toISOString();
+        const completedTime = applyRemoteCompletion(task, result.data, now);
+        options.onRemoteCompleted?.(task, completedTime);
         return true;
     }
     if (result.kind === "not_found") {
@@ -103,11 +114,8 @@ export async function reconcileMissingRemoteTasks(options: ReconcileMissingRemot
     for (const task of missingTasks) {
         const completedTask = completedById.get(task.didaId as string);
         if (completedTask) {
-            task.remoteDeleted = false;
-            task.status = 2;
-            task.completedTime = normalizeRemoteCompletedTime(completedTask.completedTime);
-            ensureTaskCompletedTime(task);
-            task.updatedAt = now.toISOString();
+            const completedTime = applyRemoteCompletion(task, completedTask, now);
+            options.onRemoteCompleted?.(task, completedTime);
             changedCount++;
             continue;
         }

@@ -22,7 +22,7 @@ export class DatePickerModal {
         triggerElement: HTMLElement | null,
         plugin: DidaSyncPlugin | null = null,
         taskIndex: number | null = null,
-        options: { dateOnly?: boolean; scopeElement?: HTMLElement | null; initialSchedule?: DatePickerModalInitialSchedule | null; popupClass?: string; withOverlay?: boolean } = {}
+        options: { dateOnly?: boolean; scopeElement?: HTMLElement | null; initialSchedule?: DatePickerModalInitialSchedule | null; popupClass?: string; withOverlay?: boolean; parentBackdrop?: HTMLElement | null } = {}
     ) {
         this.app = app;
         this.currentDate = currentDate;
@@ -32,7 +32,7 @@ export class DatePickerModal {
         this.taskIndex = taskIndex;
         this.dateOnly = options.dateOnly === true;
         this.initialSchedule = options.initialSchedule || null;
-        this.popup = new ScopedPopup(triggerElement, options.scopeElement || null, options.popupClass || "", options.withOverlay !== false);
+        this.popup = new ScopedPopup(triggerElement, options.scopeElement || null, options.popupClass || "", options.withOverlay !== false, options.parentBackdrop);
     }
 
     open(): void {

@@ -11,6 +11,19 @@ import {
 } from "../src/taskNoteBlock";
 
 {
+    const config = { range: "all", projects: [], tags: ["one", "two"], titleRegex: "^Read", includeCompleted: false };
+    assert.deepEqual(parseDidaSyncBlockConfig(serializeDidaSyncBlockConfig(config)).config, config);
+    assert.ok(parseDidaSyncBlockConfig('{"range":"today","titleRegex":"["}').error);
+    const legacy = parseDidaSyncBlockConfig('{"range":"today","task_name":".*周会.*"}');
+    assert.equal(legacy.config.titleRegex, ".*周会.*");
+    assert.deepEqual(parseDidaSyncBlockConfig(serializeDidaSyncBlockConfig(legacy.config)).config, legacy.config);
+    for (const fields of [{ task_name: "[" }, { task_name: null }, { task_name: "x", titleContains: "y" }, { task_name: "x", titleRegex: "y" }]) {
+        assert.ok(parseDidaSyncBlockConfig(JSON.stringify({ range: "today", ...fields })).error);
+    }
+    assert.ok(parseDidaSyncBlockConfig('{"range":"week","tags":"bad"}').error);
+}
+
+{
     const parsed = parseDidaSyncBlockConfig('{"range":"2026-01-01~2026-12-31","projects":["project1","id:abc"]}');
     assert.equal(parsed.error, undefined);
     assert.deepEqual(parsed.range, {
@@ -148,7 +161,8 @@ import {
         projects: ["project1"]
     });
     assert.deepEqual(replaced, [
-        '> [!todo] {"range":"2026-06-18","projects":["project1"]}',
+        '> [!todo]',
+        '> <!-- didasync:config {"range":"2026-06-18","projects":["project1"]} -->',
         `> ${DIDASYNC_BLOCK_START_MARKER}`,
         "> - [ ] existing task",
         `> ${DIDASYNC_BLOCK_END_MARKER}`
@@ -168,7 +182,8 @@ import {
         projects: []
     });
     assert.deepEqual(replaced, [
-        '## Tasks {"range":"2026-06-18"}',
+        '## Tasks',
+        '<!-- didasync:config {"range":"2026-06-18"} -->',
         DIDASYNC_BLOCK_START_MARKER,
         "- [ ] existing task",
         DIDASYNC_BLOCK_END_MARKER
@@ -177,7 +192,8 @@ import {
 
 {
     const lines = [
-        '## Tasks {"range":"2026-06-17"}',
+        '## Tasks',
+        '<!-- didasync:config {"range":"2026-06-17"} -->',
         DIDASYNC_BLOCK_START_MARKER,
         "- [ ] existing task",
         DIDASYNC_BLOCK_END_MARKER
@@ -188,7 +204,8 @@ import {
         projects: []
     });
     assert.deepEqual(replaced, [
-        '> [!todo] {"range":"2026-06-18"}',
+        '> [!todo]',
+        '> <!-- didasync:config {"range":"2026-06-18"} -->',
         `> ${DIDASYNC_BLOCK_START_MARKER}`,
         "> - [ ] existing task",
         `> ${DIDASYNC_BLOCK_END_MARKER}`
@@ -202,7 +219,8 @@ import {
     });
     assert.deepEqual(inserted, [
         "# Note",
-        '> [!todo] {"range":"2026-06-17"}',
+        '> [!todo]',
+        '> <!-- didasync:config {"range":"2026-06-17"} -->',
         `> ${DIDASYNC_BLOCK_START_MARKER}`,
         `> ${DIDASYNC_BLOCK_END_MARKER}`
     ]);
@@ -215,11 +233,26 @@ import {
     });
     assert.deepEqual(inserted, [
         "# Note",
-        '## Tasks {"range":"2026-06-17","projects":["project1"]}',
+        '## Tasks',
+        '<!-- didasync:config {"range":"2026-06-17","projects":["project1"]} -->',
         DIDASYNC_BLOCK_START_MARKER,
         DIDASYNC_BLOCK_END_MARKER,
         "body"
     ]);
+}
+
+{
+    const config = { range: "week", projects: ["name:Road--map"], includeCompleted: false };
+    const lines = insertDidaSyncBlock([], 0, { header: "> [!todo] Roadmap", config });
+    const [block] = parseDidaSyncBlocks(lines, "## Custom", "sunday");
+    assert.deepEqual(block.config, config);
+    assert.equal(new Date(block.range.startDate + "T12:00:00").getDay(), 0);
+    assert.equal(block.startMarkerIndex, 2);
+    assert.equal(block.endMarkerIndex, 3);
+    assert.equal(parseDidaSyncBlocks(["~~~md", ...lines, "~~~", "> [!todo]"]).length, 0);
+    assert.ok(parseDidaSyncBlocks(lines.slice(0, -1))[0].error);
+    assert.deepEqual(replaceDidaSyncBlockDeclaration(lines, block, "> [!todo] Roadmap", config), lines);
+    assert.equal(parseDidaSyncBlockConfig('{"range":"today"}').range.type, "day");
 }
 
 console.log("taskNoteBlock tests passed");

@@ -24,6 +24,8 @@ assert.equal(translate("zh", "taskView.taskMovedTo", { name: "收集箱" }), "�
 assert.equal(translate("en", "taskView.taskMovedTo", { name: null }), "Task moved to {name}");
 assert.equal(translate("en", "taskView.headerTitle"), "TickTick");
 assert.equal(translate("zh", "taskView.headerTitle"), "滴答清单");
+assert.equal(translate("en", "taskView.yearSuffix"), "");
+assert.equal(translate("zh", "taskView.yearSuffix"), "年");
 
 assert.equal(localizedProjectName("收集箱", "en"), "Inbox");
 assert.equal(localizedProjectName("收集箱", "zh"), "收集箱");

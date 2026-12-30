@@ -61,7 +61,11 @@ export type DidaNoteSyncStatus = "synced" | "conflict" | "error" | "missing";
 export type DidaNoteSyncRunSource = "manual" | "auto" | "recovery";
 export type DidaNoteSyncRunStatus = "success" | "partial" | "failed" | "skipped";
 
+export type DidaNoteLayout = "heading" | "plain";
+
 export interface DidaNoteSyncRecord {
+    contentFormat?: DidaNoteLayout;
+    localFileStem?: string;
     didaId: string;
     title: string;
     path: string;
@@ -350,6 +354,9 @@ export interface DidaSyncSettings {
     enableNativeTaskSync: boolean;
     enableIndentedSubtasks: boolean;
 
+    completionSoundEnabled: boolean;
+    completionSoundPath: string;
+
     // Task note sync settings
     taskNoteSyncTargetBlockHeader: string;
     taskNoteSyncFolder: string;
@@ -362,6 +369,7 @@ export interface DidaSyncSettings {
 
     // Dida NOTE sync settings
     enableDidaNoteSync: boolean;
+    didaNoteSyncTitleToFilename: boolean;
     didaNoteSyncFolder: string;
     didaNoteSyncProjectIds: string[];
     didaNoteSyncRecords: DidaNoteSyncRecord[];
@@ -376,6 +384,7 @@ export interface DidaSyncSettings {
     defaultShowCompletedInCalendar?: boolean;
     showTimelineEntry?: boolean;
     showPomodoroEntry?: boolean;
+    hideAllDayTimeRange?: boolean;
     timeBlockHourHeight: number;
     timeBlockStartHour: number;
 
@@ -438,6 +447,8 @@ export const DEFAULT_SETTINGS: DidaSyncSettings = {
     autoCleanInterval: 1,
     enableNativeTaskSync: true,
     enableIndentedSubtasks: false,
+    completionSoundEnabled: false,
+    completionSoundPath: "",
     taskNoteSyncTargetBlockHeader: "> [!todo]",
     taskNoteSyncFolder: "DidaSync",
     taskNoteSyncPathPatterns: {
@@ -452,6 +463,7 @@ export const DEFAULT_SETTINGS: DidaSyncSettings = {
     taskNoteSyncProjectScope: "all",
     taskNoteSyncProjectKeys: [],
     enableDidaNoteSync: false,
+    didaNoteSyncTitleToFilename: false,
     didaNoteSyncFolder: "DidaNotes",
     didaNoteSyncProjectIds: [],
     didaNoteSyncRecords: [],

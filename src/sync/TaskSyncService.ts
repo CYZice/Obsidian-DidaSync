@@ -1,6 +1,5 @@
 import { Notice } from "obsidian";
 import DidaSyncPlugin from "../main";
-import { formatTaskLine } from "../taskLineFormat";
 import { applyTaskScheduleToPayload, mergeRemoteTaskSchedule } from "../taskScheduleSync";
 import { SyncRunContext, SyncRunCoordinator } from "../sync/SyncRunCoordinator";
 import { resolvePendingTaskConflict } from "../sync/TaskConflictPolicy";
@@ -16,6 +15,12 @@ import { TASK_VIEW_TYPE, TaskView } from "../views/TaskView";
 
 const REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC = 20;
 const SYNC_RUN_TIMEOUT_MS = 90000;
+
+interface RemoteCompletionChange {
+    task: DidaTask;
+    completed: boolean;
+    completedTime: string | null;
+}
 
 export class TaskSyncService {
     plugin: DidaSyncPlugin;
@@ -608,6 +613,7 @@ export class TaskSyncService {
                 outcome === "success" ? this.plugin.t("status.syncDone") : outcome === "partial" ? this.plugin.t("status.partialFailure") : this.plugin.t("notice.syncFailedShort")
             );
             this.plugin.updateStatusBar(outcome === "success" ? this.plugin.t("status.connected") : outcome === "partial" ? this.plugin.t("status.partialFailure") : this.plugin.t("notice.syncFailedShort"));
+            if (outcome === "success") void this.plugin.taskNoteSyncManager?.refreshActiveBlocks();
             return result;
         } catch (error: any) {
             const message = error?.message || String(error);
@@ -633,6 +639,7 @@ export class TaskSyncService {
             const successfulProjects = new Set<string>();
             const expectedProjects = new Set<string>();
             let updatedCount = 0;
+            const completionChanges: RemoteCompletionChange[] = [];
             const projectMap = new Map<string, any>();
             try {
                 const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl("/project"));
@@ -806,6 +813,10 @@ export class TaskSyncService {
                             local.reminders = remote.reminders;
                             changed = true;
                         }
+                        if (Array.isArray(remote.tags) && JSON.stringify(remote.tags) !== JSON.stringify(local.tags || [])) {
+                            local.tags = remote.tags.slice();
+                            changed = true;
+                        }
                         if (remote.repeatFlag !== undefined && remote.repeatFlag !== local.repeatFlag) {
                             local.repeatFlag = remote.repeatFlag;
                             changed = true;
@@ -817,14 +828,17 @@ export class TaskSyncService {
                                 this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
                             }
                         }
+                        const wasCompleted = local.status === 2;
+                        let remoteCompletedTime: string | null = null;
                         if (remote.status !== undefined && remote.status !== local.status) {
                             local.status = remote.status;
+                            local.completed = remote.status === 2;
                             changed = true;
                         }
                         if (remote.status === 2) {
-                            const completed = normalizeRemoteCompletedTime(remote.completedTime);
+                            remoteCompletedTime = normalizeRemoteCompletedTime(remote.completedTime);
                             const previousCompletedTime = local.completedTime || null;
-                            if (completed) local.completedTime = completed;
+                            if (remoteCompletedTime) local.completedTime = remoteCompletedTime;
                             else ensureTaskCompletedTime(local);
                             if ((local.completedTime || null) !== previousCompletedTime) changed = true;
                         } else if (local.completedTime) {
@@ -876,6 +890,10 @@ export class TaskSyncService {
                             if (remote.etag) local.etag = remote.etag;
                             await this.plugin.saveSettings();
                             updatedCount++;
+                            const completed = local.status === 2;
+                            if (wasCompleted !== completed) {
+                                completionChanges.push({ task: local, completed, completedTime: remoteCompletedTime });
+                            }
                         }
                     }
                 }
@@ -895,13 +913,26 @@ export class TaskSyncService {
             let missingTaskVerificationSucceeded = fullSnapshot;
             if (fullSnapshot) {
                 try {
-                    extraCount = await this.markExtraTasksAsCompleted(tasks);
+                    const reconciled = await this.markExtraTasksAsCompleted(tasks);
+                    extraCount = reconciled.count;
+                    completionChanges.push(...reconciled.completionChanges);
                 } catch (_error) {
                     missingTaskVerificationSucceeded = false;
                     result.failedScopes.push("completed-tasks");
                 }
             }
-            const nativeCount = missingTaskVerificationSucceeded ? await this.markCompletedNativeTasksWithLinks(tasks) : 0;
+            // A parent's event must include children recovered from completed-task history.
+            const transitions = new Map<string, number>();
+            for (const { task, completed, completedTime } of completionChanges) {
+                if (this.plugin.isNoteSyncTaskLike(task) || (task.status === 2) !== completed) continue;
+                if (task.didaId) transitions.set(task.didaId, task.status);
+                if (completed) this.plugin.notifyRemoteTaskCompleted(task, completedTime);
+                else this.plugin.emitTaskUncompletedEvent(task);
+            }
+
+            const nativeCount = missingTaskVerificationSucceeded
+                ? await this.markCompletedNativeTasksWithLinks(tasks, transitions)
+                : 0;
             result.cleanupPerformed = missingTaskVerificationSucceeded;
             if (updatedCount > 0 || clearedNotePendingCount > 0 || deletedCount > 0 || extraCount > 0 || nativeCount > 0) {
                 this.plugin.refreshTaskView();
@@ -955,6 +986,7 @@ export class TaskSyncService {
     }
 
     async markExtraTasksAsCompleted(tasks: any[]) {
+        const completionChanges: RemoteCompletionChange[] = [];
         const count = await reconcileMissingRemoteTasks({
             localTasks: this.plugin.settings.tasks,
             activeRemoteTasks: tasks,
@@ -968,57 +1000,25 @@ export class TaskSyncService {
             },
             verifyTask: task => this._verifySingleDidaTaskStatus(task.projectId, task.didaId as string) as Promise<RemoteTaskVerification>,
             verifyBudget: { value: REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC },
+            onRemoteCompleted: (task, completedTime) => {
+                completionChanges.push({ task, completed: true, completedTime });
+            },
             translate: (key, params) => this.plugin.t(key, params)
         });
         if (count > 0) await this.plugin.saveSettings();
-        return count;
+        return { count, completionChanges };
     }
 
-    async markCompletedNativeTasksWithLinks(tasks: any[]) {
+    async markCompletedNativeTasksWithLinks(tasks: any[], transitions = new Map<string, number>()) {
         if (!Array.isArray(tasks)) return 0;
         const remoteIds = new Set(tasks.map(t => t.id));
-        const noteSyncDidaIds = new Set(
-            this.plugin.settings.tasks
-                .filter((task) => this.plugin.isNoteSyncTaskLike(task))
-                .map((task) => task.didaId)
-                .filter((id): id is string => typeof id === "string" && id.length > 0)
-        );
-        let count = 0;
-        try {
-            for (const file of this.plugin.app.vault.getMarkdownFiles()) {
-                try {
-                    const content = await this.plugin.app.vault.read(file);
-                    const nativeTasks = this.plugin.nativeTaskSyncManager.detectNativeTasks(content, file.path).filter(t => {
-                        if (!t.hasLink || !t.didaId || remoteIds.has(t.didaId) || noteSyncDidaIds.has(t.didaId)) return false;
-                        const local = this.plugin.settings.tasks.find(task => task.didaId === t.didaId);
-                        return local?.remoteDeleted === true || local?.status === 2;
-                    });
-                    if (nativeTasks.length > 0) {
-                        const lines = content.split("\n");
-                        let fileChanged = false;
-                        for (const nativeTask of nativeTasks) {
-                            const lineNumber = nativeTask.lineNumber;
-                            if (lineNumber < lines.length) {
-                                const line = lines[lineNumber];
-                                const local = this.plugin.settings.tasks.find(task => task.didaId === nativeTask.didaId);
-                                const replaced = local?.remoteDeleted
-                                    ? formatTaskLine(line, { didaId: null, disconnected: true }, this.plugin.t("common.untitledTask"))
-                                    : formatTaskLine(line, { checkbox: "x" }, this.plugin.t("common.untitledTask"));
-                                if (replaced !== line) {
-                                    lines[lineNumber] = replaced;
-                                    count++;
-                                    fileChanged = true;
-                                }
-                            }
-                        }
-                        if (fileChanged) {
-                            const newContent = lines.join("\n");
-                            await this.plugin.app.vault.modify(file, newContent);
-                        }
-                    }
-                } catch (e) { }
-            }
-        } catch (e) { }
+        const statuses = new Map<string, number | null>(transitions);
+        for (const task of this.plugin.settings.tasks) {
+            if (!task.didaId || remoteIds.has(task.didaId) || this.plugin.isNoteSyncTaskLike(task)) continue;
+            if (task.remoteDeleted) statuses.set(task.didaId, null);
+            else if (task.status === 2) statuses.set(task.didaId, 2);
+        }
+        const count = statuses.size ? await this.plugin.nativeTaskSyncManager.projectStatuses(statuses) : 0;
         const deletedIds = new Set(this.plugin.settings.tasks.filter(task => task.remoteDeleted && task.didaId).map(task => task.didaId as string));
         if (deletedIds.size > 0) {
             this.plugin.settings.tasks = this.plugin.settings.tasks.filter(task => !task.didaId || !deletedIds.has(task.didaId));
@@ -1335,6 +1335,7 @@ export class TaskSyncService {
             etag: task.etag || null,
             isAllDay: task.isAllDay || false,
             kind: task.kind || "TEXT",
+            tags: Array.isArray(task.tags) ? task.tags.slice() : [],
             reminders: task.reminders || [],
             repeatFlag: task.repeatFlag || null,
             priority: task.priority || 0,

@@ -41,6 +41,11 @@ export class UISettingsView extends AbstractSettingsView {
             await this.plugin.saveSettings();
             this.plugin.refreshTaskView();
         }));
+        new Setting(containerEl).setName(t("settings.views.hideAllDayTimeRange.name")).setDesc(t("settings.views.hideAllDayTimeRange.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.hideAllDayTimeRange === true).onChange(async value => {
+            this.plugin.settings.hideAllDayTimeRange = value;
+            await this.plugin.saveSettings();
+            this.plugin.refreshTaskView();
+        }));
 
         containerEl.createEl("h3", { text: t("settings.views.calendarHeading") });
         const defaultCalendarMode = this.plugin.settings.defaultCalendarMode === "month" || this.plugin.settings.defaultCalendarMode === "year" ? this.plugin.settings.defaultCalendarMode : "day";
@@ -126,5 +131,27 @@ export class UISettingsView extends AbstractSettingsView {
                     });
                 })
         );
+        containerEl.createEl("h3", { text: t("settings.views.soundHeading") });
+        new Setting(containerEl)
+            .setName(t("settings.views.completionSound.name"))
+            .setDesc(t("settings.views.completionSound.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.completionSoundEnabled === true)
+                .onChange(async value => {
+                    this.plugin.settings.completionSoundEnabled = value;
+                    await this.plugin.saveSettings();
+                })
+            );
+        new Setting(containerEl)
+            .setName(t("settings.views.completionSoundPath.name"))
+            .setDesc(t("settings.views.completionSoundPath.desc"))
+            .addText(text => text
+                .setPlaceholder(t("settings.views.completionSoundPath.placeholder"))
+                .setValue(this.plugin.settings.completionSoundPath || "")
+                .onChange(async value => {
+                    this.plugin.settings.completionSoundPath = value.trim();
+                    await this.plugin.saveSettings();
+                })
+            );
     }
 }

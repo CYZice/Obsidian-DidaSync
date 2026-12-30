@@ -1,21 +1,22 @@
-import { App, Modal, Notice, Setting, TFile } from "obsidian";
+import { App, Modal, Notice, Setting, TFile, setIcon } from "obsidian";
 import DidaSyncPlugin from "../main";
 import {
     TaskNoteDidaBlockAnalysis,
     TaskNoteSyncRangeType
 } from "../managers/TaskNoteSyncManager";
-import { DidaSyncBlockConfig } from "../taskNoteBlock";
+import { DidaSyncBlockConfig, parseDidaSyncRange } from "../taskNoteBlock";
 import { ProjectCatalogEntry } from "../types";
 import { DatePickerModal } from "./DatePickerModal";
 import { TaskNoteProjectPickerModal } from "./TaskNoteProjectPickerModal";
 
-type TaskNoteSyncModalMode = "note" | "blocks";
+type TaskNoteAction = { mode: "note" } | { mode: "blocks"; editLine?: number };
 
 export class TaskNoteSyncModal extends Modal {
     plugin: DidaSyncPlugin;
     sourceFile: TFile | null;
     targetFile: TFile | null = null;
-    mode: TaskNoteSyncModalMode = "note";
+    private readonly mode: TaskNoteAction["mode"];
+    private readonly editLine?: number;
     rangeType: TaskNoteSyncRangeType = "day";
     createNewFile = false;
     baseDate = "";
@@ -27,17 +28,24 @@ export class TaskNoteSyncModal extends Modal {
     blockAnalysis: TaskNoteDidaBlockAnalysis | null = null;
     selectedBlockIndex = -1;
     blockHeader = "> [!didasync]";
-    blockRangeType: "day" | "custom" = "day";
+    blockRangeType: "day" | "custom" | "today" | "week" | "all" = "day";
+    includeCompleted = true;
+    hasNoteDate = false;
     blockBaseDate = "";
     blockStartDate = "";
     blockEndDate = "";
-    blockProjectScope: "all" | "custom" = "all";
+    blockTags = new Set<string>();
+    titleQuery = "";
+    legacyTitleRule?: string;
+    filtersOpen = false;
     blockProjectKeys: string[] = [];
 
-    constructor(app: App, plugin: DidaSyncPlugin, sourceFile: TFile | null = null) {
+    constructor(app: App, plugin: DidaSyncPlugin, sourceFile: TFile | null = null, action: TaskNoteAction = { mode: "blocks" }) {
         super(app);
         this.plugin = plugin;
         this.sourceFile = sourceFile;
+        this.mode = action.mode;
+        if (action.mode === "blocks") this.editLine = action.editLine;
     }
 
     async onOpen() {
@@ -52,13 +60,27 @@ export class TaskNoteSyncModal extends Modal {
         this.baseDate = targetContext?.baseDate || today;
         this.startDate = targetContext?.startDate || this.baseDate;
         this.endDate = targetContext?.endDate || this.baseDate;
-        this.createNewFile = this.plugin.settings.taskNoteSyncCreateNewFile;
-        this.projectScope = this.plugin.settings.taskNoteSyncProjectScope || "all";
-        this.selectedProjectKeys = Array.isArray(this.plugin.settings.taskNoteSyncProjectKeys)
-            ? [...this.plugin.settings.taskNoteSyncProjectKeys]
-            : [];
-        this.blockAnalysis = await this.plugin.taskNoteSyncManager.analyzeDidaBlocksInFile(this.targetFile);
-        if (this.blockAnalysis && this.blockAnalysis.totalBlocks > 0) this.mode = "blocks";
+        if (this.mode === "note") {
+            this.createNewFile = this.plugin.settings.taskNoteSyncCreateNewFile;
+            this.projectScope = this.plugin.settings.taskNoteSyncProjectScope || "all";
+            this.selectedProjectKeys = [...(this.plugin.settings.taskNoteSyncProjectKeys || [])];
+            this.render();
+            return;
+        }
+        if (this.targetFile?.extension !== "md") {
+            new Notice(this.plugin.t("taskNote.requireMarkdown"));
+            this.close();
+            return;
+        }
+        if (this.editLine !== undefined) {
+            this.blockAnalysis = await this.plugin.taskNoteSyncManager.analyzeDidaBlocksInFile(this.targetFile);
+        }
+        this.hasNoteDate = !!targetContext;
+        if (this.editLine !== undefined && !this.blockAnalysis?.items.some(item => item.lineIndex === this.editLine)) {
+            new Notice(this.plugin.t("taskNote.changed"));
+            this.close();
+            return;
+        }
         this.initializeBlockForm();
         this.render();
     }
@@ -67,22 +89,15 @@ export class TaskNoteSyncModal extends Modal {
         const { contentEl } = this;
         contentEl.empty();
         contentEl.addClass("dida-task-note-sync-modal");
-        contentEl.createEl("h3", { text: this.plugin.t("cmd.syncTasksToNote") });
-
-        new Setting(contentEl)
-            .setClass("dida-task-note-legacy-mode")
-            .setName(this.plugin.t("taskNote.mode.name"))
-            .setDesc(this.plugin.t("taskNote.mode.desc"))
-            .addDropdown((dropdown) => dropdown
-                .addOption("note", this.plugin.t("taskNote.mode.note"))
-                .addOption("blocks", this.plugin.t("taskNote.mode.blocks"))
-                .setValue(this.mode)
-                .onChange((value) => {
-                    this.mode = value as TaskNoteSyncModalMode;
-                    this.render();
-                }));
-
-        this.renderModeTabs(contentEl);
+        const editing = this.selectedBlockIndex >= 0;
+        const title = this.mode === "note" ? "taskNote.summaryAction" : editing ? "taskNote.edit" : "taskNote.block.insert";
+        const heading = this.mode === "blocks" ? contentEl.createDiv("dida-block-heading") : contentEl;
+        heading.createEl("h3", { text: this.plugin.t(title) });
+        if (this.mode === "blocks" && this.targetFile) {
+            const target = heading.createDiv("dida-todo-target");
+            setIcon(target.createSpan(), "file-text");
+            target.createSpan({ text: this.targetFile.basename, attr: { title: this.targetFile.path } });
+        }
 
         if (this.mode === "blocks") {
             this.renderBlockMode(contentEl);
@@ -92,18 +107,22 @@ export class TaskNoteSyncModal extends Modal {
 
         const buttons = contentEl.createDiv("dida-calendar-buttons");
         buttons.createEl("button", { text: this.plugin.t("common.cancel") }).onclick = () => this.close();
+        const action = editing ? "common.save" : "taskNote.insert";
         const syncButton = buttons.createEl("button", {
-            text: this.mode === "blocks" ? this.plugin.t("taskNote.submitBlocks") : this.plugin.t("taskNote.submitNote"),
+            text: this.plugin.t(this.mode === "blocks" ? action : "taskNote.submitNote"),
             cls: "mod-cta"
         });
-        if (this.mode === "blocks" && !this.canSyncBlocks()) {
-            syncButton.disabled = true;
-        }
         syncButton.onclick = async () => {
             if (this.mode === "blocks") {
-                if (!(this.targetFile instanceof TFile) || !this.canSyncBlocks()) return;
-                this.close();
-                await this.plugin.taskNoteSyncManager.syncDidaBlocksInFile(this.targetFile);
+                if (this.contentEl.querySelector<HTMLInputElement>('input[type="date"]:invalid')?.reportValidity() === false) return;
+                syncButton.disabled = true;
+                try {
+                    await this.saveBlockConfig();
+                } catch (error) {
+                    new Notice(this.plugin.t("taskNote.blocksSyncFailed", { message: String(error) }));
+                } finally {
+                    syncButton.disabled = false;
+                }
                 return;
             }
 
@@ -121,26 +140,6 @@ export class TaskNoteSyncModal extends Modal {
                 projectKeys: this.getSelectedProjectKeysForSync()
             });
         };
-    }
-
-    renderModeTabs(contentEl: HTMLElement) {
-        const tabs = contentEl.createDiv("dida-task-note-mode-tabs");
-        const options: Array<{ mode: TaskNoteSyncModalMode; label: string; desc: string }> = [
-            { mode: "note", label: this.plugin.t("taskNote.tab.noteLabel"), desc: this.plugin.t("taskNote.tab.noteDesc") },
-            { mode: "blocks", label: this.plugin.t("taskNote.tab.blocksLabel"), desc: this.plugin.t("taskNote.tab.blocksDesc") }
-        ];
-        options.forEach((option) => {
-            const tab = tabs.createDiv({
-                cls: `dida-task-note-mode-tab${this.mode === option.mode ? " is-active" : ""}`
-            });
-            tab.createDiv({ cls: "dida-task-note-mode-tab-label", text: option.label });
-            tab.createDiv({ cls: "dida-task-note-mode-tab-desc", text: option.desc });
-            tab.onclick = () => {
-                if (this.mode === option.mode) return;
-                this.mode = option.mode;
-                this.render();
-            };
-        });
     }
 
     renderNoteMode(contentEl: HTMLElement) {
@@ -211,184 +210,224 @@ export class TaskNoteSyncModal extends Modal {
     }
 
     renderBlockMode(contentEl: HTMLElement) {
-        const info = contentEl.createDiv("dida-settings-info dida-settings-info--primary dida-task-note-block-status");
-        if (!(this.targetFile instanceof TFile)) {
-            info.setText(this.plugin.t("taskNote.blocks.noMarkdown"));
-            return;
-        }
-
-        if (!this.blockAnalysis) {
-            info.setText(this.plugin.t("taskNote.blocks.currentFile", { path: this.targetFile.path }));
-            return;
-        }
-
-        info.createDiv({ text: this.plugin.t("taskNote.blocks.currentFile", { path: this.blockAnalysis.file.path }) });
-        info.createDiv({ text: this.plugin.t("taskNote.blocks.detected", { count: this.blockAnalysis.totalBlocks }) });
-        info.createDiv({ text: this.plugin.t("taskNote.blocks.syncable", { valid: this.blockAnalysis.validBlocks, invalid: this.blockAnalysis.invalidBlocks }) });
-
-        this.renderSummaryItem(info, this.plugin.t("taskNote.summary.currentFile"), this.blockAnalysis.file.path, "dida-task-note-summary-item--path");
-        this.renderSummaryItem(info, this.plugin.t("taskNote.summary.blockCount"), `${this.blockAnalysis.totalBlocks}`);
-        this.renderSummaryItem(info, this.plugin.t("taskNote.summary.syncable"), `${this.blockAnalysis.validBlocks}`);
-        this.renderSummaryItem(info, this.plugin.t("taskNote.summary.invalid"), `${this.blockAnalysis.invalidBlocks}`, this.blockAnalysis.invalidBlocks > 0 ? "dida-task-note-summary-item--error" : "");
-
-        const editorEl = contentEl.createDiv("dida-task-note-block-editor");
-        this.renderBlockEditor(editorEl);
-
-        if (this.blockAnalysis.totalBlocks > 0) this.renderBlockSummary(contentEl);
-    }
-
-    canSyncBlocks() {
-        return !!this.blockAnalysis && this.blockAnalysis.validBlocks > 0 && this.targetFile instanceof TFile;
+        this.renderBlockEditor(contentEl.createDiv("dida-task-note-block-editor"));
     }
 
     renderBlockEditor(contentEl: HTMLElement) {
-        const analysis = this.blockAnalysis;
-        new Setting(contentEl)
-            .setName(this.plugin.t("taskNote.block.edit.name"))
-            .setDesc(this.plugin.t("taskNote.block.edit.desc"))
-            .addDropdown((dropdown) => {
-                dropdown.addOption("-1", this.plugin.t("taskNote.block.new"));
-                analysis?.items.forEach((item, index) => {
-                    dropdown.addOption(String(index), this.plugin.t("taskNote.block.option", { index: index + 1, line: item.lineIndex + 1 }));
-                });
-                dropdown
-                    .setValue(String(this.selectedBlockIndex))
-                    .onChange((value) => {
-                        this.selectedBlockIndex = Number(value);
-                        this.loadBlockFormFromSelection();
-                        this.render();
-                    });
-            });
-
+        const prefix = this.blockHeader.match(/^>\s*\[![^\]]+\][-+]?|^#{1,6}(?= )/)?.[0] || "";
         new Setting(contentEl)
             .setName(this.plugin.t("taskNote.block.title.name"))
-            .setDesc(this.plugin.t("taskNote.block.title.desc"))
-            .addDropdown((dropdown) => {
-                const configured = (this.plugin.settings.taskNoteSyncTargetBlockHeader || "> [!todo]").trim();
-                const headers = Array.from(new Set([configured, "> [!didasync]", this.blockHeader].filter(Boolean)));
-                headers.forEach((header) => dropdown.addOption(header, header));
-                dropdown
-                    .setValue(this.blockHeader)
-                    .onChange((value) => {
-                        this.blockHeader = value;
-                    });
-            });
+            .addText(input => input.setValue(this.blockHeader.slice(prefix.length).trim())
+                .setPlaceholder(this.plugin.t("taskNote.titlePlaceholder"))
+                .onChange(value => { this.blockHeader = (prefix + " " + value).trim(); }));
 
         new Setting(contentEl)
             .setName(this.plugin.t("taskNote.block.range.name"))
-            .setDesc(this.plugin.t("taskNote.block.range.desc"))
             .addDropdown((dropdown) => dropdown
-                .addOption("day", this.plugin.t("taskNote.range.day"))
+                .addOption("all", this.plugin.t("taskNote.allPending"))
+                .addOption("today", this.plugin.t("taskNote.today"))
+                .addOption("week", this.plugin.t("taskNote.week"))
+                .addOption("day", this.plugin.t("taskNote.fixed"))
                 .addOption("custom", this.plugin.t("taskNote.range.custom"))
                 .setValue(this.blockRangeType)
                 .onChange((value) => {
-                    this.blockRangeType = value as "day" | "custom";
+                    this.blockRangeType = value as typeof this.blockRangeType;
                     this.render();
                 }));
 
-        if (this.blockRangeType === "custom") {
-            this.addDateInput(contentEl, this.plugin.t("taskNote.date.blockStart"), this.blockStartDate, (value) => {
-                this.blockStartDate = value;
-            });
-            this.addDateInput(contentEl, this.plugin.t("taskNote.date.blockEnd"), this.blockEndDate, (value) => {
-                this.blockEndDate = value;
-            });
-        } else {
-            this.addDateInput(contentEl, this.plugin.t("taskNote.date.blockBase"), this.blockBaseDate, (value) => {
-                this.blockBaseDate = value;
-                this.blockStartDate = value;
-                this.blockEndDate = value;
-            });
+        if (this.blockRangeType === "custom" || this.blockRangeType === "day") {
+            const dates = contentEl.createDiv("dida-block-dates");
+            const addDate = (label: string, value: string, change: (value: string) => void) => {
+                const input = dates.createEl("input", { type: "date", attr: { "aria-label": label } });
+                input.value = value;
+                input.required = true;
+                input.oninput = () => { if (input.value) change(input.value); };
+            };
+            if (this.blockRangeType === "day") {
+                addDate(this.plugin.t("taskNote.date.blockBase"), this.blockBaseDate, value => {
+                    this.blockBaseDate = this.blockStartDate = this.blockEndDate = value;
+                });
+            } else {
+                addDate(this.plugin.t("taskNote.date.blockStart"), this.blockStartDate, value => this.blockStartDate = value);
+                dates.createSpan({ text: "–" });
+                addDate(this.plugin.t("taskNote.date.blockEnd"), this.blockEndDate, value => this.blockEndDate = value);
+            }
         }
 
-        new Setting(contentEl)
-            .setName(this.plugin.t("taskNote.block.scope.name"))
-            .setDesc(this.plugin.t("taskNote.block.scope.desc"))
-            .addDropdown((dropdown) => dropdown
-                .addOption("all", this.plugin.t("settings.sync.scope.all"))
-                .addOption("custom", this.plugin.t("settings.sync.scope.custom"))
-                .setValue(this.blockProjectScope)
-                .onChange((value) => {
-                    this.blockProjectScope = value as "all" | "custom";
-                    this.render();
-                }));
+        this.renderBlockLists(contentEl);
 
-        if (this.blockProjectScope === "custom") {
+        if (this.blockRangeType !== "all") {
             new Setting(contentEl)
-                .setName(this.plugin.t("taskNote.block.customProjects.name"))
-                .setDesc(this.plugin.t("taskNote.block.customProjects.desc", { count: this.blockProjectKeys.length, preview: this.getBlockProjectPreviewText() }))
-                .addButton((button) => button
-                    .setButtonText(this.plugin.t("settings.sync.projects.button"))
-                    .onClick(() => {
-                        new TaskNoteProjectPickerModal(this.app, this.plugin, this.blockProjectKeys, (keys) => {
-                            this.blockProjectKeys = keys;
-                            this.render();
-                        }).open();
-                    }));
+                .setName(this.plugin.t("taskNote.includeCompleted"))
+                .addToggle(toggle => toggle.setValue(this.includeCompleted).onChange(value => { this.includeCompleted = value; }));
         }
 
-        const preview = contentEl.createDiv("dida-task-note-config-preview");
-        const blockConfig = this.buildBlockConfig();
-        this.renderSummaryItem(preview, this.plugin.t("taskNote.summary.range"), blockConfig.range);
-        this.renderSummaryItem(
-            preview,
-            this.plugin.t("taskNote.summary.projects"),
-            blockConfig.projects.length > 0
-                ? blockConfig.projects.map((name) => this.plugin.getProjectDisplayName(name)).join(this.plugin.t("taskNote.projectsJoin"))
-                : this.plugin.t("settings.sync.scope.all")
-        );
-        this.renderSummaryItem(preview, this.plugin.t("taskNote.summary.writeConfig"), this.selectedBlockIndex >= 0 ? this.plugin.t("taskNote.block.updateExisting") : this.plugin.t("taskNote.block.insertNew"));
-        preview.createDiv({ text: this.plugin.t("taskNote.block.configPreview", { json: JSON.stringify(this.buildBlockConfig()) }) });
-
-        new Setting(contentEl)
-            .addButton((button) => button
-                .setButtonText(this.selectedBlockIndex >= 0 ? this.plugin.t("taskNote.block.save") : this.plugin.t("taskNote.block.insert"))
-                .setCta()
-                .onClick(async () => {
-                    await this.saveBlockConfig();
-                }));
+        this.renderBlockFilters(contentEl);
     }
 
-    renderBlockSummary(contentEl: HTMLElement) {
-        const list = contentEl.createDiv("dida-task-note-block-list");
-        this.blockAnalysis?.items.forEach((item, index) => {
-            const row = list.createDiv(`dida-task-note-block-row${item.error ? " has-error" : ""}`);
-            const main = row.createDiv("dida-task-note-block-row-main");
-            const title = main.createDiv("dida-task-note-block-row-title");
-            title.createSpan({ cls: "dida-task-note-block-row-index", text: this.plugin.t("taskNote.block.rowIndex", { index: index + 1 }) });
-            title.createSpan({ cls: "dida-task-note-block-row-name", text: item.title || this.plugin.t("taskNote.block.unnamed") });
-            main.createDiv({ cls: "dida-task-note-block-row-line", text: this.plugin.t("taskNote.block.rowLine", { line: item.lineIndex + 1 }) });
-            const meta = row.createDiv("dida-task-note-block-row-meta");
-            this.renderSummaryItem(meta, this.plugin.t("taskNote.summary.range"), item.rangeText);
-            this.renderSummaryItem(meta, this.plugin.t("taskNote.summary.projects"), item.projectsText);
-            if (item.error) this.renderSummaryItem(meta, this.plugin.t("taskNote.summary.error"), item.error, "dida-task-note-summary-item--error");
-            row.createDiv({ text: this.plugin.t("taskNote.block.rowTitle", { index: index + 1, name: item.title || this.plugin.t("taskNote.block.unnamed") }) });
-            row.createDiv({ text: this.plugin.t("taskNote.block.rowRange", { range: item.rangeText }) });
-            row.createDiv({ text: this.plugin.t("taskNote.block.rowProjects", { projects: item.projectsText }) });
-            if (item.error) row.createDiv({ text: this.plugin.t("taskNote.block.rowError", { message: item.error }) });
-        });
+    private renderBlockLists(container: HTMLElement) {
+        const lists = container.createEl("details", { cls: "dida-block-lists" });
+        const row = lists.createEl("summary");
+        row.createSpan({ text: this.plugin.t("taskNote.block.scope.name") });
+        const value = row.createSpan();
+        const preview = value.createSpan();
+        setIcon(value.createSpan(), "chevron-down");
+        const choices = lists.createDiv("dida-block-choices");
+        const all = this.plugin.t("settings.sync.scope.all");
+        const options = new Map(this.getProjectOptions().map(project => [
+            this.plugin.getProjectFilterKey(project.id, project.name), this.plugin.getProjectDisplayName(project.name)
+        ]));
+        for (const key of this.blockProjectKeys) {
+            if (!options.has(key)) options.set(key, this.getProjectNameForFilterKey(key));
+        }
+        const checks = new Map<string, HTMLInputElement>();
+        const update = () => {
+            const label = this.blockProjectKeys.length ? this.blockProjectKeys.map(key => options.get(key)).join(this.plugin.t("taskNote.projectsJoin")) : all;
+            preview.setText(label);
+            preview.title = label;
+            for (const [key, input] of checks) input.checked = key ? this.blockProjectKeys.includes(key) : !this.blockProjectKeys.length;
+        };
+        const addOption = (key: string, name: string) => {
+            const label = choices.createEl("label");
+            const check = label.createEl("input", { type: "checkbox" });
+            label.createSpan({ text: name });
+            checks.set(key, check);
+            check.onchange = () => {
+                if (!key) this.blockProjectKeys = [];
+                else if (check.checked) this.blockProjectKeys.push(key);
+                else this.blockProjectKeys = this.blockProjectKeys.filter(item => item !== key);
+                update();
+            };
+        };
+        addOption("", all);
+        options.forEach((name, key) => addOption(key, name));
+        update();
+    }
+
+    private renderBlockFilters(contentEl: HTMLElement) {
+        const details = contentEl.createEl("details", { cls: "dida-block-filters" });
+        const summary = details.createEl("summary");
+        const updateLabel = () => {
+            const filters = [...this.blockTags].map(tag => "#" + tag);
+            if (this.titleQuery.trim()) filters.push(this.titleQuery.trim());
+            if (this.legacyTitleRule) filters.push(this.plugin.t("taskNote.legacyRule"));
+            summary.setText(details.open || !filters.length ? this.plugin.t("taskNote.filters") : filters.join("  ·  "));
+        };
+        details.open = this.filtersOpen;
+        const tagRow = details.createDiv("dida-block-tag-row");
+        const tagLabel = tagRow.createEl("label", { text: this.plugin.t("taskNote.tags") });
+        const tagControl = tagRow.createDiv();
+        const field = tagControl.createDiv("dida-block-tag-field");
+        const selected = field.createDiv("dida-block-selected");
+        const search = field.createEl("input", { type: "search" });
+        search.setAttribute("aria-label", this.plugin.t("taskNote.findTag"));
+        field.onclick = event => { if (event.target === field) search.focus(); };
+        tagLabel.onclick = () => search.focus();
+        const chips = tagControl.createDiv("dida-block-tags");
+        const tags = new Set([...this.blockTags, ...this.plugin.settings.tasks.flatMap(task => task.tags || [])]);
+        const showTags = () => {
+            chips.empty();
+            const query = search.value.trim().replace(/^#/, "");
+            const options = [...tags].filter(tag => tag.toLowerCase().includes(query.toLowerCase()));
+            if (query && !options.some(tag => tag.toLowerCase() === query.toLowerCase())) options.push(query);
+            const active = new Set([...this.blockTags].map(tag => tag.toLowerCase()));
+            for (const tag of options) {
+                if (active.has(tag.toLowerCase())) continue;
+                chips.createEl("button", { text: "#" + tag }).onclick = () => {
+                    tags.add(tag);
+                    this.blockTags.add(tag);
+                    search.value = "";
+                    renderSelection();
+                    search.focus();
+                };
+            }
+        };
+        const remove = (tag: string) => {
+            this.blockTags.delete(tag);
+            renderSelection();
+            search.focus();
+        };
+        const renderSelection = () => {
+            selected.empty();
+            for (const tag of this.blockTags) {
+                const chip = selected.createEl("button", { text: "#" + tag });
+                chip.setAttribute("aria-label", this.plugin.t("taskNote.removeTag", { tag }));
+                setIcon(chip.createSpan(), "x");
+                chip.onclick = () => remove(tag);
+            }
+            search.placeholder = this.blockTags.size ? "" : this.plugin.t("taskNote.findTag");
+            updateLabel();
+            showTags();
+        };
+        search.onkeydown = event => {
+            if (event.isComposing || event.repeat) return;
+            if (event.key === "Backspace" && !search.value && this.blockTags.size) {
+                event.preventDefault();
+                remove([...this.blockTags].pop()!);
+            } else if (event.key === "Enter" && search.value.trim()) {
+                event.preventDefault();
+                chips.querySelector("button")?.click();
+            }
+        };
+        let requested = false;
+        details.ontoggle = async () => {
+            if (!details.isConnected) return;
+            this.filtersOpen = details.open;
+            updateLabel();
+            if (!details.open || requested || !this.plugin.settings.taskNoteSyncUseRemoteQuery) return;
+            const config = this.buildBlockConfig();
+            const range = parseDidaSyncRange(config.range, this.plugin.settings.taskNoteSyncWeekStart);
+            if (!range) return;
+            requested = true;
+            try {
+                const tasks = await this.plugin.taskNoteSyncManager.getTasksForRange(
+                    range, config.projects, config.projects.length ? "custom" : "all", true, config.includeCompleted
+                );
+                for (const task of tasks) task.tags?.forEach(tag => tags.add(tag));
+                if (details.isConnected) showTags();
+            } catch {
+                // Suggestions are optional; cached tags and manual input remain available.
+                requested = false;
+            }
+        };
+        search.oninput = showTags;
+        renderSelection();
+        const title = new Setting(details).setName(this.plugin.t("taskNote.taskTitle"));
+        const showKeyword = () => title.addText(input => input
+            .setPlaceholder(this.plugin.t("taskNote.contains"))
+            .setValue(this.titleQuery)
+            .onChange(value => {
+                this.titleQuery = value;
+                updateLabel();
+            }));
+        if (this.legacyTitleRule) {
+            title.addButton(button => button.setButtonText(this.plugin.t("taskNote.legacyRule")).onClick(() => {
+                this.legacyTitleRule = undefined;
+                button.buttonEl.remove();
+                showKeyword();
+                title.controlEl.querySelector("input")?.focus();
+                updateLabel();
+            }));
+        } else {
+            showKeyword();
+        }
     }
 
     initializeBlockForm() {
-        const today = this.baseDate || this.plugin.taskNoteSyncManager.formatDateOnly(new Date());
-        this.blockHeader = (this.plugin.settings.taskNoteSyncTargetBlockHeader || "> [!didasync]").trim();
-        this.blockRangeType = "day";
-        this.blockBaseDate = today;
-        this.blockStartDate = today;
-        this.blockEndDate = today;
-        this.blockProjectScope = "all";
-        this.blockProjectKeys = [];
-        if (this.blockAnalysis && this.blockAnalysis.items.length > 0) {
-            this.selectedBlockIndex = 0;
-            this.loadBlockFormFromSelection();
-        }
+        this.selectedBlockIndex = this.blockAnalysis?.items.findIndex(item => item.lineIndex === this.editLine) ?? -1;
+        this.loadBlockFormFromSelection();
     }
 
     loadBlockFormFromSelection() {
-        const item = this.blockAnalysis?.items.find((candidate) => candidate.blockIndex === this.selectedBlockIndex);
+        const item = this.blockAnalysis?.items[this.selectedBlockIndex];
+        this.includeCompleted = item?.config.includeCompleted !== false;
+        this.blockBaseDate = this.baseDate;
         if (!item) {
-            this.selectedBlockIndex = -1;
-            this.blockHeader = (this.plugin.settings.taskNoteSyncTargetBlockHeader || "> [!didasync]").trim();
+            this.blockHeader = (this.plugin.settings.taskNoteSyncTargetBlockHeader || "> [!todo]").trim();
+            this.blockStartDate = this.startDate;
+            this.blockEndDate = this.endDate;
+            this.blockRangeType = !this.hasNoteDate ? "today" : this.startDate === this.endDate ? "day" : "custom";
+            this.blockProjectKeys = [];
             return;
         }
 
@@ -403,12 +442,15 @@ export class TaskNoteSyncModal extends Modal {
                 rangeParts[1]
             )
             : this.plugin.taskNoteSyncManager.createRange("day", this.blockBaseDate);
-        this.blockRangeType = range.startDate === range.endDate ? "day" : "custom";
+        this.blockRangeType = rawRange === "all" || rawRange === "today" || rawRange === "week" ? rawRange : range.startDate === range.endDate ? "day" : "custom";
         this.blockBaseDate = range.startDate;
         this.blockStartDate = range.startDate;
         this.blockEndDate = range.endDate;
         this.blockProjectKeys = (item.config.projects || []).map((project) => this.getProjectFilterKeyForConfigProject(project));
-        this.blockProjectScope = this.blockProjectKeys.length > 0 ? "custom" : "all";
+        this.blockTags = new Set(item.config.tags);
+        this.titleQuery = item.config.titleContains || "";
+        this.legacyTitleRule = item.config.titleRegex;
+        this.filtersOpen = !!this.legacyTitleRule || !!this.titleQuery || this.blockTags.size > 0;
     }
 
     buildBlockConfig(): DidaSyncBlockConfig {
@@ -416,8 +458,12 @@ export class TaskNoteSyncModal extends Modal {
             ? this.plugin.taskNoteSyncManager.createRange("custom", this.blockStartDate, this.blockEndDate)
             : this.plugin.taskNoteSyncManager.createRange("day", this.blockBaseDate);
         return {
-            range: range.startDate === range.endDate ? range.startDate : `${range.startDate}~${range.endDate}`,
-            projects: this.blockProjectScope === "custom" ? this.getBlockProjectNamesForConfig() : []
+            includeCompleted: this.blockRangeType !== "all" && this.includeCompleted,
+            tags: [...this.blockTags],
+            ...(this.legacyTitleRule ? { titleRegex: this.legacyTitleRule } : { titleContains: this.titleQuery.trim() }),
+            range: this.blockRangeType === "all" || this.blockRangeType === "today" || this.blockRangeType === "week" ? this.blockRangeType
+                : range.startDate === range.endDate ? range.startDate : `${range.startDate}~${range.endDate}`,
+            projects: [...this.blockProjectKeys]
         };
     }
 
@@ -426,31 +472,13 @@ export class TaskNoteSyncModal extends Modal {
             new Notice(this.plugin.t("taskNote.requireMarkdown"));
             return;
         }
-        if (this.blockProjectScope === "custom" && this.blockProjectKeys.length === 0) {
-            new Notice(this.plugin.t("modal.projectPicker.requireOne"));
-            return;
-        }
-        this.blockAnalysis = await this.plugin.taskNoteSyncManager.saveDidaBlockConfigInFile(this.targetFile, {
+        await this.plugin.taskNoteSyncManager.saveDidaBlockConfigInFile(this.targetFile, {
+            expectedDeclaration: this.blockAnalysis?.items[this.selectedBlockIndex]?.declaration,
             blockIndex: this.selectedBlockIndex >= 0 ? this.selectedBlockIndex : undefined,
             header: this.blockHeader,
             config: this.buildBlockConfig()
         });
-        if (this.selectedBlockIndex < 0 && this.blockAnalysis) {
-            this.selectedBlockIndex = Math.max(0, this.blockAnalysis.items.length - 1);
-        }
-        this.loadBlockFormFromSelection();
-        this.render();
-    }
-
-    getBlockProjectNamesForConfig(): string[] {
-        return this.blockProjectKeys.map((key) => this.getProjectNameForFilterKey(key));
-    }
-
-    getBlockProjectPreviewText(): string {
-        if (this.blockProjectKeys.length === 0) return this.plugin.t("taskNote.noneSelected");
-        return this.getBlockProjectNamesForConfig()
-            .map((name) => this.plugin.getProjectDisplayName(name))
-            .join(this.plugin.t("taskNote.projectsJoin"));
+        this.close();
     }
 
     getProjectNameForFilterKey(key: string): string {
@@ -582,10 +610,6 @@ export class TaskNoteSyncModal extends Modal {
         this.renderSummaryItem(this.previewEl, this.plugin.t("taskNote.summary.scope"), projectLabel);
         this.renderSummaryItem(this.previewEl, this.plugin.t("taskNote.summary.writeMode"), fileMode);
         this.renderSummaryItem(this.previewEl, this.plugin.t("taskNote.summary.target"), filePath, "dida-task-note-summary-item--path");
-        this.previewEl.createDiv({ text: this.plugin.t("taskNote.summary.taskRange") + ": " + this.plugin.t("taskNote.taskRangeValue", { start: range.startDate, end: range.endDate }) });
-        this.previewEl.createDiv({ text: this.plugin.t("taskNote.summary.scope") + ": " + projectLabel });
-        this.previewEl.createDiv({ text: this.plugin.t("taskNote.summary.writeMode") + ": " + fileMode });
-        this.previewEl.createDiv({ text: this.plugin.t("taskNote.summary.target") + ": " + filePath });
     }
 
     getProjectScopePreviewText() {

@@ -1,5 +1,8 @@
 import DidaSyncPlugin from "../main";
-import { parseTaskLine } from "../taskLineFormat";
+import type { TFile } from "obsidian";
+import { formatTaskLine, parseTaskLine } from "../taskLineFormat";
+
+type LinkCounts = Map<string, { total: number; checked: number }>;
 
 export interface NativeTask {
     id: string;
@@ -21,6 +24,131 @@ export interface NativeTask {
 }
 
 export class NativeTaskSyncManager {
+    private snapshots = new WeakMap<TFile, LinkCounts>();
+    private fileLinks = new WeakMap<TFile, { mtime: number; ids: Set<string> }>();
+    private pending = new Map<string, number>();
+    private writes = Promise.resolve(0);
+
+    dispose() {
+        for (const timer of this.pending.values()) window.clearTimeout(timer);
+        this.pending.clear();
+    }
+
+    private linkedCounts(file: TFile, content: string) {
+        const counts: LinkCounts = new Map();
+        if (!content.includes("obsidian://dida-task?")) return counts;
+        for (const row of this.detectNativeTasks(content, file.path)) {
+            if (!row.didaId) continue;
+            const entry = counts.get(row.didaId) || { total: 0, checked: 0 };
+            entry.total++;
+            if (row.isCompleted) entry.checked++;
+            counts.set(row.didaId, entry);
+        }
+        return counts;
+    }
+
+    remember(file: TFile, content: string) {
+        this.snapshots.set(file, this.linkedCounts(file, content));
+    }
+
+    async seed(file: TFile) {
+        // file-open can arrive while the source editor still contains an empty document.
+        const before = this.snapshots.get(file);
+        const editor = this.plugin.taskNoteSyncManager.editorFor(file);
+        const content = editor?.getValue() || await this.plugin.app.vault.cachedRead(file);
+        if (before === this.snapshots.get(file)) this.remember(file, content);
+    }
+
+    // Only an actual checkbox transition is an edit. Pasting, moving or
+    // removing a reference must never toggle a task based on a stale copy.
+    observe(file: TFile, content: string) {
+        const before = this.snapshots.get(file);
+        const after = this.linkedCounts(file, content);
+        this.snapshots.set(file, after);
+        if (!before || !this.plugin.settings.enableNativeTaskSync) return;
+        for (const [id, next] of after) {
+            const old = before.get(id);
+            if (!old || next.total !== old.total || next.checked === old.checked) continue;
+            const status = next.checked > old.checked ? 2 : 0;
+            window.clearTimeout(this.pending.get(id));
+            this.pending.set(id, window.setTimeout(() => {
+                this.pending.delete(id);
+                if (this.plugin.settings.enableNativeTaskSync) {
+                    void this.plugin.applyLinkedStatus(id, status).catch(error => console.warn("DidaSync: checkbox sync failed", error));
+                }
+            }, 300));
+        }
+    }
+
+    projectStatuses(statuses: Map<string, number | null>) {
+        if (!statuses.size) return Promise.resolve(0);
+        const run = () => this.writeStatuses(statuses);
+        this.writes = this.writes.then(run, run);
+        return this.writes;
+    }
+
+    private async writeStatuses(statuses: Map<string, number | null>) {
+        const { vault } = this.plugin.app;
+        const editorFor = (file: TFile) => this.plugin.taskNoteSyncManager.editorFor(file);
+        let count = 0;
+        for (const file of vault.getMarkdownFiles()) {
+            try {
+                const source = editorFor(file);
+                const mtime = file.stat.mtime;
+                let index = this.fileLinks.get(file);
+                if (!source && index?.mtime === mtime && !this.intersects(index.ids, statuses)) continue;
+                const content = source?.getValue() ?? await vault.cachedRead(file);
+                if (!source) {
+                    const ids = new Set<string>();
+                    for (const match of content.matchAll(/obsidian:\/\/dida-task\?didaId=([a-zA-Z0-9]+)/g)) ids.add(match[1]);
+                    index = { mtime, ids };
+                    this.fileLinks.set(file, index);
+                    if (!this.intersects(ids, statuses)) continue;
+                }
+                if (!content.includes("obsidian://dida-task?")) continue;
+                const lines = content.split("\n");
+                const changes = [];
+                for (const row of this.detectNativeTasks(content, file.path)) {
+                    if (!row.didaId || this.pending.has(row.didaId)) continue;
+                    const status = statuses.get(row.didaId);
+                    if (status === undefined || (status !== null && row.isCompleted === (status === 2))) continue;
+                    const line = lines[row.lineNumber];
+                    const start = status === null ? 0 : line.indexOf("[") + 1;
+                    const end = status === null ? line.replace(/\r$/, "").length : start + 1;
+                    const text = status === null
+                        ? formatTaskLine(line.slice(0, end), { didaId: null, disconnected: true }, this.plugin.t("common.untitledTask"))
+                        : status === 2 ? "x" : " ";
+                    lines[row.lineNumber] = line.slice(0, start) + text + line.slice(end);
+                    changes.push({ from: { line: row.lineNumber, ch: start }, to: { line: row.lineNumber, ch: end }, text });
+                }
+                if (!changes.length) continue;
+                const updated = lines.join("\n");
+                const editor = editorFor(file);
+                if (editor) {
+                    if (editor.getValue() !== content) continue;
+                    this.remember(file, updated);
+                    editor.transaction({ changes });
+                } else {
+                    const saved = await vault.process(file, current => {
+                        if (current !== content || editorFor(file)) return current;
+                        this.remember(file, updated);
+                        return updated;
+                    });
+                    if (saved !== updated) continue;
+                }
+                count += changes.length;
+            } catch (error) {
+                console.warn("DidaSync: could not update task references", error);
+            }
+        }
+        return count;
+    }
+
+    private intersects(ids: Set<string>, statuses: Map<string, number | null>) {
+        for (const id of ids) if (statuses.has(id)) return true;
+        return false;
+    }
+
     plugin: DidaSyncPlugin;
     taskRegex: RegExp;
     isOnline: boolean;
@@ -51,23 +179,23 @@ export class NativeTaskSyncManager {
 
     detectNativeTasks(content: string, filePath: string): NativeTask[] {
         var tasks: NativeTask[] = [],
-            lines = content.split("\n");
+            lines = content.split(/\r?\n/);
         let inCodeBlock = false,
             codeBlockLang = "";
         let taskStack: Array<{ task: NativeTask; indentWidth: number; quotePrefix: string }> = [];
         
         for (let i = 0; i < lines.length; i++) {
             var line = lines[i],
-                codeBlockMatch = line.match(/^(\s*)```(\w*)/);
+                codeBlockMatch = line.match(/^\s*(?:>\s*)*(`{3,}|~{3,})/);
             
             if (codeBlockMatch) {
                 taskStack = this.retainTaskScopeForContinuation(taskStack, line);
-                if (inCodeBlock) {
+                if (inCodeBlock && codeBlockMatch[1].startsWith(codeBlockLang) && !line.slice(codeBlockMatch[0].length).trim()) {
                     inCodeBlock = false;
                     codeBlockLang = "";
-                } else {
+                } else if (!inCodeBlock) {
                     inCodeBlock = true;
-                    codeBlockLang = codeBlockMatch[2] || "unknown";
+                    codeBlockLang = codeBlockMatch[1];
                 }
             } else if (!inCodeBlock) {
                 if (line.includes("`")) {
