@@ -1,4 +1,4 @@
-import { layoutDay, clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, roundDateUpToStep, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from "../src/timeGrid";
+import { layoutDay, clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridInterval, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, roundDateUpToStep, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from "../src/timeGrid";
 
 function assertEqual(actual: unknown, expected: unknown, message: string) {
     if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
@@ -81,4 +81,20 @@ const continuation = layoutDay([crossing], 8, 2, 24, tomorrow)[0];
 assertEqual(continuation.start, 0, "continuation clips to grid start");
 assertEqual(continuation.end, 120, "continuation keeps actual end time");
 assertEqual(taskBelongsToTimeGridDate({ ...crossing, dueDate: at(32) }, tomorrow, 8), false, "half-open ranges do not double count a boundary");
+
+const previousTz = process.env.TZ;
+try {
+    process.env.TZ = "America/New_York";
+    for (const day of [new Date(2026, 2, 8), new Date(2026, 10, 1)]) {
+        const task = { startDate: dateAtMinutes(day, 540).toISOString(), dueDate: dateAtMinutes(day, 600).toISOString() };
+        const interval = getTimeGridInterval(task, day, 0);
+        assertEqual(interval?.start, 540, "09:00 sits on the 09:00 line on a DST transition");
+        assertEqual(interval?.end, 600, "10:00 sits on the 10:00 line on a DST transition");
+    }
+    const springGrid = getTimeGridRange(new Date(2026, 2, 8), 2);
+    assertEqual(springGrid.end.getHours(), 2, "a skipped start hour does not shift the next day's cutoff");
+} finally {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+}
 console.log("timeGrid tests passed");

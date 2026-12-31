@@ -13,7 +13,7 @@ import { resolveTaskIndex } from '../taskIndex';
 import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeIndex, buildDidaTaskTreeNode, DidaTaskTreeNode, getDidaTaskPath, getDidaTaskTreeKey, getDidaTaskTreeKeys, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from '../taskTree';
 import { CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRecord, DidaNoteSyncRunState, DidaTask, DUPLICATE_LOCAL_FILE_MARKER, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, TaskScheduleInput } from '../types';
 import { formatFullDate, formatMonthDay, formatMonthName, formatMonthShort, formatWeekdayNarrow, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, weekdayDate } from '../i18n';
-import { GridSlot, layoutDay, getTimeGridInterval, clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from '../timeGrid';
+import { GridSlot, calendarDayOffset, layoutDay, getTimeGridInterval, clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from '../timeGrid';
 import { appendValidatedSvg, compareProjectGroups, debounce, getTimerRemainingSeconds, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, setIconElement, setTextWithIcon, translateRepeatFlag, updateTaskCheckItemCount } from '../utils';
 
 export const TASK_VIEW_TYPE = "dida-task-view";
@@ -1797,11 +1797,11 @@ export class TaskView extends ItemView {
         };
     }
 
-    renderCompletedTasksInline(container: HTMLElement) {
+    renderCompletedTasksInline(container: HTMLElement, reveal?: DidaTask) {
         if (this.completedTasksError) {
             container.createEl("p", { text: this.t("taskView.completedRefreshFailed", { message: this.completedTasksError }), cls: "dida-empty-state" });
         }
-        if (this.completedTasksLoading) {
+        if (this.completedTasksLoading && !reveal) {
             container.createEl("p", { text: this.t("taskView.refreshingCompleted"), cls: "dida-empty-state" });
             return;
         }
@@ -1824,13 +1824,7 @@ export class TaskView extends ItemView {
             });
         }
 
-        if (tasks.length === 0) {
-            container.createEl("p", { text: this.t("taskView.noCompletedInRange"), cls: "dida-empty-state" });
-            return;
-        }
-
-        const list = container.createDiv("dida-completed-inline-list");
-        tasks.forEach((task) => {
+        const renderItem = (list: HTMLElement, task: DidaTask) => {
             const item = list.createDiv("dida-task-item dida-completed-task-item");
             item.dataset.taskId = task.id;
             const mainRow = item.createDiv("dida-task-main-row");
@@ -1855,7 +1849,18 @@ export class TaskView extends ItemView {
             });
             this.renderTaskTitleContent(titleEl, task.title || this.t("common.untitledTask"));
             titleEl.onclick = () => this.toggleCompletedTaskDetails(item, task);
-        });
+        };
+
+        if (reveal && !tasks.some(task => task.id === reveal.id)) {
+            container.createEl("p", { text: this.t("taskView.revealedCompletedTask") });
+            renderItem(container.createDiv("dida-completed-inline-list"), reveal);
+        }
+        if (tasks.length === 0) {
+            container.createEl("p", { text: this.t("taskView.noCompletedInRange"), cls: "dida-empty-state" });
+            return;
+        }
+        const list = container.createDiv("dida-completed-inline-list");
+        tasks.forEach(task => renderItem(list, task));
     }
 
     resolveVisibleRootTask(task: DidaTask, taskByKey: Map<string, DidaTask>) {
@@ -2111,13 +2116,6 @@ export class TaskView extends ItemView {
         this.taskStatusFilter = completed ? "completed" : "active";
         if (completed) {
             this.searchQuery = "";
-            if (task.completedTime) {
-                const day = new Date(task.completedTime);
-                day.setHours(0, 0, 0, 0);
-                const startDate = this.plugin.formatDidaDateTime(day);
-                day.setHours(23, 59, 59, 999);
-                this.completedTasksQuery = { startDate, endDate: this.plugin.formatDidaDateTime(day) };
-            }
         } else if (!this.taskMatchesCurrentFilters(task, this.plugin.resolveTaskProjectInfo(task).name)) {
             this.searchQuery = "";
             this.dateFilter = null;
@@ -2332,7 +2330,7 @@ export class TaskView extends ItemView {
                 input.setSelectionRange(selection[0], selection[1]);
             }
             if (this.taskStatusFilter === "completed") {
-                this.renderCompletedTasksInline(taskListContainer);
+                this.renderCompletedTasksInline(taskListContainer, options.reveal);
                 return;
             }
 
@@ -3954,12 +3952,11 @@ export class TaskView extends ItemView {
         };
     }
 
-    private moveScheduleToDate(task: DidaTask, day: Date) {
+    private moveScheduleToDate(task: DidaTask, day: Date, sourceDay?: Date) {
         const first = new Date(task.startDate || task.dueDate!);
         const last = new Date(task.dueDate || task.startDate!);
         const duration = +last - +first;
-        const offset = Math.round((Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) -
-            Date.UTC(first.getFullYear(), first.getMonth(), first.getDate())) / 86400000);
+        const offset = calendarDayOffset(sourceDay || first, day);
         if (!offset) return;
         first.setDate(first.getDate() + offset);
         if (this.isAllDayTask(task)) last.setDate(last.getDate() + offset);
@@ -4455,7 +4452,7 @@ export class TaskView extends ItemView {
                 if (target?.hasAttribute("data-dida-all-day-drop")) {
                     void this.handleTaskTimeRescheduling(task.id, null, dateAtMinutes(date, 0), true);
                 } else if (target?.dataset.didaScheduleDate) {
-                    this.moveScheduleToDate(task, new Date(target.dataset.didaScheduleDate + "T00:00:00"));
+                    this.moveScheduleToDate(task, new Date(target.dataset.didaScheduleDate + "T00:00:00"), date);
                 } else if (delta && grid.getBoundingClientRect().top <= next.clientY && grid.getBoundingClientRect().bottom >= next.clientY) {
                     void this.handleTaskTimeRescheduling(task.id,
                         task.startDate ? new Date(first + (bottom ? 0 : delta) * 60000) : null,

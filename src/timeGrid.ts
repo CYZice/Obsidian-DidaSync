@@ -22,8 +22,7 @@ export function gridStartMinutes(relativeMinutes: number, startHour: number = 0)
 
 export function dateAtMinutes(baseDate: Date, minutes: number): Date {
     const result = new Date(baseDate);
-    result.setHours(0, 0, 0, 0);
-    result.setMinutes(minutes);
+    result.setHours(0, minutes, 0, 0);
     return result;
 }
 
@@ -95,11 +94,15 @@ export function layoutDay<T extends TimeGridTaskLike>(tasks: T[], startHour: num
 }
 
 export function getTimeGridRange(gridDate: Date, startHour: number): { start: Date; end: Date } {
-    const start = new Date(gridDate);
-    start.setHours(startHour, 0, 0, 0);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { start, end };
+    return { start: dateAtMinutes(gridDate, startHour * 60), end: dateAtMinutes(gridDate, (startHour + 24) * 60) };
+}
+
+function localDateIndex(date: Date): number {
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+}
+
+export function calendarDayOffset(from: Date, to: Date): number {
+    return localDateIndex(to) - localDateIndex(from);
 }
 
 export function getTimeGridDay(date: Date, startHour: number): Date {
@@ -143,6 +146,13 @@ export function getTimeGridInterval(task: TimeGridTaskLike, gridDate: Date, star
     const to = Math.max(from, due);
     const { start, end } = getTimeGridRange(gridDate, startHour);
     if (from >= +end || to < +start || (to === +start && from < to)) return null;
-    const minutes = (timestamp: number) => (timestamp - +start) * 1440 / (+end - +start);
-    return { start: minutes(Math.max(from, +start)), end: minutes(Math.min(to, +end)) };
+    const minutes = (timestamp: number) => {
+        const date = new Date(timestamp);
+        return calendarDayOffset(gridDate, date) * 1440
+            + (date.getHours() - startHour) * 60 + date.getMinutes()
+            + date.getSeconds() / 60 + date.getMilliseconds() / 60000;
+    };
+    const displayStart = minutes(Math.max(from, +start));
+    const displayEnd = to >= +end ? 1440 : minutes(to);
+    return { start: displayStart, end: Math.max(displayStart, displayEnd) };
 }

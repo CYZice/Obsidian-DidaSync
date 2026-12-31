@@ -127,6 +127,44 @@ async function run() {
         assert.deepEqual(completed, []);
         assert.deepEqual(grouped.childrenByParentId.get("parent")?.map((task: any) => task.id), ["child", "done-child"]);
 
+        const sourceGrid = new Date(2026, 5, 23);
+        const destinationGrid = new Date(2026, 5, 24);
+        const earlyTask = { id: "early", startDate: new Date(2026, 5, 24, 2).toISOString(),
+            dueDate: new Date(2026, 5, 24, 3).toISOString(), isAllDay: false };
+        let moved: unknown;
+        taskView.handleTaskTimeRescheduling = async (...args: unknown[]) => { moved = args; };
+        (taskView as any).moveScheduleToDate(earlyTask, destinationGrid, sourceGrid);
+        assert.deepEqual(moved, ["early", new Date(2026, 5, 25, 2), new Date(2026, 5, 25, 3), false]);
+
+        const query = { startDate: "2026-06-20", endDate: "2026-06-27" };
+        taskView.completedTasksQuery = query;
+        const done = plugin.settings.completedTasks[0];
+        const linked = { ...done, id: "older-link", didaId: "older-link", completedTime: "2026-05-15T12:00:00Z" };
+        const elements: any[] = [];
+        const createElement = (_tag?: string, options?: { text?: string }) => {
+            const element = { text: options?.text, dataset: {} as Record<string, string>, createDiv: createElement,
+                createEl: createElement, scrollIntoView() {} };
+            elements.push(element);
+            return element;
+        };
+        Object.assign(plugin, {
+            t: (key: string) => key,
+            getCompletedTasksFromCache: (value: unknown) => { assert.equal(value, query); return [done]; }
+        });
+        let opened: unknown;
+        (taskView as any).toggleCompletedTaskDetails = (_row: unknown, task: unknown) => { opened = task; };
+        taskView.renderTaskTitleContent = () => {};
+        taskView.renderTaskList = async (options?: { reveal?: any }) => {
+            taskView.renderCompletedTasksInline(createElement() as any, options?.reveal);
+        };
+        taskView.containerEl.querySelector = () => elements.find(element => element.dataset.taskId === linked.id);
+        (globalThis as any).CSS = { escape: (value: string) => value };
+        await taskView.revealLinkedTask(linked);
+        assert.equal(taskView.completedTasksQuery, query);
+        assert.equal(opened, linked);
+        assert.deepEqual(elements.map(el => el.dataset.taskId).filter(Boolean), [linked.id, done.id]);
+        assert.ok(elements.some(el => el.text === "taskView.revealedCompletedTask"));
+
         console.log("Date view subtask tests passed");
     } finally {
         (Module as any)._load = originalLoad;
