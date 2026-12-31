@@ -107,7 +107,7 @@ Click the link icon to edit the title, description, dates, priority, or list. Ct
 
 ### Search and filter tasks
 
-Use the calendar inside the search field to choose a date filter, then type a keyword. Select the date chip to change it or its × to remove the date without clearing your search.
+Use the calendar inside the search field to choose a date filter, then type a keyword. Filtered open tasks are grouped by date. Select the date chip to change it or its × to remove the date without clearing your search.
 
 The circle beside the search field switches to completed tasks. Select the date chip to review the last 7, 30, or 90 days.
 

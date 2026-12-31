@@ -74,4 +74,11 @@ assertEqual(layoutDay([deadline, { dueDate: at(10, 15) }], 8, 1, 24)[0].tasks.le
 assertEqual(layoutDay([{ startDate: at(23), dueDate: at(25) }], 0, 2, 24)[0].end, 1440, "clip overnight interval");
 assertEqual(layoutDay([{ startDate: at(1), dueDate: at(1) }], 8, 2, 24)[0].start, 1020, "next-day instant");
 
+const crossing = { startDate: at(23), dueDate: at(34), isAllDay: false };
+const tomorrow = new Date(2026, 5, 24);
+assertEqual(taskBelongsToTimeGridDate(crossing, tomorrow, 8), true, "continuing task appears in the next grid");
+const continuation = layoutDay([crossing], 8, 2, 24, tomorrow)[0];
+assertEqual(continuation.start, 0, "continuation clips to grid start");
+assertEqual(continuation.end, 120, "continuation keeps actual end time");
+assertEqual(taskBelongsToTimeGridDate({ ...crossing, dueDate: at(32) }, tomorrow, 8), false, "half-open ranges do not double count a boundary");
 console.log("timeGrid tests passed");

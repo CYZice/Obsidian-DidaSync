@@ -516,12 +516,8 @@ export class TimelineViewModal {
             delBtn.onclick = async (e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                if (confirm(this.plugin.t("timeline.deleteConfirm", { title: task.title }))) {
-                    const idx = this.plugin.settings.tasks.findIndex(t => t.didaId === task.didaId || t.id === task.id);
-                    if (idx !== -1) {
-                        await this.plugin.deleteTask(idx);
-                        this.renderTimelineView();
-                    }
+                if (await this.plugin.confirmDeleteTask(task).catch(error => { new Notice(String(error)); return false; })) {
+                    this.renderTimelineView();
                 }
             };
         });
@@ -625,12 +621,8 @@ export class TimelineViewModal {
             delBtn.onclick = async (e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                if (confirm(this.plugin.t("timeline.deleteConfirm", { title: task.title }))) {
-                    const idx = this.plugin.settings.tasks.findIndex(t => t.didaId === task.didaId);
-                    if (idx !== -1) {
-                        await this.plugin.deleteTask(idx);
-                        this.renderTimelineView();
-                    }
+                if (await this.plugin.confirmDeleteTask(task).catch(error => { new Notice(String(error)); return false; })) {
+                    this.renderTimelineView();
                 }
             };
         });
@@ -957,18 +949,8 @@ export class TimelineViewModal {
     private async setTimelineTaskPriority(task: DidaTask, priority: number) {
         const index = resolveTaskIndex(this.plugin.settings.tasks, task);
         if (index === -1) return;
-        const target = this.plugin.settings.tasks[index];
-        target.priority = priority;
-        target.updatedAt = new Date().toISOString();
-        await this.plugin.saveSettings();
-        await this.plugin.nativeTaskSyncManager.projectTask(target, false, true);
+        await this.plugin.setTaskPriority(this.plugin.settings.tasks[index], priority);
         this.renderTimelineView(true);
-        this.plugin.refreshTaskView();
-        if (this.plugin.settings.accessToken && target.didaId) {
-            setTimeout(async () => {
-                try { await this.plugin.updateTaskInDidaList(target); } catch (e) { }
-            }, 0);
-        }
     }
 
     private openProjectSwitchMenu(task: DidaTask, anchor: HTMLElement) {

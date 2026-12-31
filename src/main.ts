@@ -2340,11 +2340,103 @@ export default class DidaSyncPlugin extends Plugin {
         await this.requestRecoverySync({ requireAutoSync: false });
     }
 
+    private scheduleCommits = new Map<string, Promise<void>>();
+    private pendingUndo?: Notice;
+
+    hasPendingScheduleCommit(task: DidaTask) { return this.scheduleCommits.has(task.id); }
+
+    offerTaskUndo(action: () => Promise<void>) {
+        this.pendingUndo?.hide();
+        const content = document.createDocumentFragment();
+        content.createSpan({ text: this.t("taskActions.updated") + " " });
+        const button = content.createEl("button", { text: this.t("taskActions.undo") });
+        const notice = this.pendingUndo = new Notice(content, 8000);
+        button.onclick = () => {
+            notice.hide();
+            void action().catch(error => new Notice(String(error)));
+        };
+    }
+
+    async rescheduleTask(task: DidaTask, patch: Pick<DidaTask, "startDate" | "dueDate" | "isAllDay">, undo = true) {
+        const before = { startDate: task.startDate, dueDate: task.dueDate, isAllDay: task.isAllDay };
+        if (before.startDate === patch.startDate && before.dueDate === patch.dueDate && before.isAllDay === patch.isAllDay) return;
+        if (undo) this.offerTaskUndo(async () => {
+            const current = this.settings.tasks.find(item => item.id === task.id);
+            if (!current || current.startDate !== patch.startDate || current.dueDate !== patch.dueDate || current.isAllDay !== patch.isAllDay) return;
+            await this.rescheduleTask(current, before, false);
+        });
+        await this.commitTaskFields(task, patch);
+    }
+
+    async setTaskPriority(task: DidaTask, priority: number, undo = true) {
+        const before = task.priority || 0;
+        if (before === priority) return;
+        if (undo) this.offerPriorityUndo(task, before, priority);
+        await this.commitTaskFields(task, { priority });
+    }
+
+    private offerPriorityUndo(task: DidaTask, before: number, priority: number) {
+        this.offerTaskUndo(async () => {
+            const current = this.settings.tasks.find(item => item.id === task.id)
+                || this.settings.completedTasks.find(item => item.id === task.id);
+            if (current?.priority === priority) await this.setTaskPriority(current, before, false);
+        });
+    }
+
+    private showTaskSaveFailure(task: DidaTask, retry: () => Promise<void>) {
+        const content = document.createDocumentFragment();
+        content.createSpan({ text: this.t("taskActions.saveFailed", { title: task.title }) + " " });
+        const button = content.createEl("button", { text: this.t("taskActions.retry") });
+        const notice = new Notice(content, 10000);
+        button.onclick = () => {
+            notice.hide();
+            void retry().catch(error => {
+                console.error(error);
+                this.showTaskSaveFailure(task, retry);
+            });
+        };
+    }
+
+    private async commitTaskFields(task: DidaTask, patch: Pick<DidaTask, "startDate" | "dueDate" | "isAllDay" | "priority">) {
+        Object.assign(task, patch, { updatedAt: new Date().toISOString() });
+        this.refreshTaskView();
+        const saved = (this.settings.accessToken
+            ? this.syncManager.queueOperation(task, "upsert") : this.saveSettings())
+            .then(() => ({ ok: true as const }), error => ({ ok: false as const, error }));
+        const previous = this.scheduleCommits.get(task.id) || Promise.resolve();
+        const commit = previous.then(async () => {
+            const result = await saved;
+            if ("error" in result) throw result.error;
+            const current = this.settings.tasks.find(item => item.id === task.id)
+                || this.settings.completedTasks.find(item => item.id === task.id);
+            if (!current || this.scheduleCommits.get(task.id) !== commit) return;
+            const projection = this.nativeTaskSyncManager.projectTask(current, false, true).catch(error => new Notice(String(error)));
+            if (this.settings.accessToken && current.didaId && this.scheduleCommits.get(task.id) === commit) {
+                await this.syncManager.updateTaskInDidaList(current, false, true, true,
+                    () => this.scheduleCommits.get(task.id) === commit, true);
+            }
+            await projection;
+        }).catch(error => {
+            if (this.scheduleCommits.get(task.id) !== commit) return;
+            console.error(error);
+            this.showTaskSaveFailure(task, async () => {
+                const current = this.settings.tasks.find(item => item.id === task.id)
+                    || this.settings.completedTasks.find(item => item.id === task.id);
+                if (!current || !Object.entries(patch).every(([key, value]) => current[key as keyof DidaTask] === value)) return;
+                await this.commitTaskFields(current, patch);
+            });
+        }).finally(() => {
+            if (this.scheduleCommits.get(task.id) === commit) this.scheduleCommits.delete(task.id);
+        });
+        this.scheduleCommits.set(task.id, commit);
+        await commit;
+    }
+
     refreshTaskView() {
         const leaves = this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE);
         leaves.forEach(leaf => {
             if (leaf.view instanceof TaskView) {
-                leaf.view.renderTaskList();
+                leaf.view.requestTaskRefresh();
             }
         });
 
@@ -2466,7 +2558,7 @@ export default class DidaSyncPlugin extends Plugin {
         void audio.play().catch(() => { /* Audio playback must not interrupt task completion. */ });
     }
 
-    async toggleTask(index: number, { playSound = false } = {}) {
+    async toggleTask(index: number, { playSound = false, undo = true } = {}) {
         const task = this.settings.tasks[index];
         if (task) {
             const wasCompleted = task.status === 2;
@@ -2485,12 +2577,14 @@ export default class DidaSyncPlugin extends Plugin {
 
             task.updatedAt = new Date().toISOString();
 
+            let changedChildren = false;
             const changedLinks = new Map<string, number>();
             if (task.didaId) changedLinks.set(task.didaId, task.status);
             if (task.status === 2) {
                 const parentKeys = new Set([task.id, task.didaId].filter(Boolean));
                 for (const sub of this.settings.tasks.filter(t => !!t.parentId && parentKeys.has(t.parentId))) {
                     if (sub.status !== 2) {
+                        changedChildren = true;
                         sub.status = 2;
                         ensureTaskCompletedTime(sub);
                         sub.completed = true;
@@ -2509,6 +2603,17 @@ export default class DidaSyncPlugin extends Plugin {
             await this.saveSettings();
             this.emitLocalTaskStatusChange(task, wasCompleted);
             const completedRepeatTask = task.status === 2 && RRuleParser.hasRepeatRule(task);
+            if (undo && !changedChildren && !completedRepeatTask) {
+                const status = task.status;
+                this.offerTaskUndo(async () => {
+                    const pos = this.settings.tasks.findIndex(item => item.id === task.id && item.status === status);
+                    if (pos !== -1) await this.toggleTask(pos, { undo: false });
+                    else if (status === 2) {
+                        const completed = this.settings.completedTasks.find(item => item.id === task.id || (!!task.didaId && item.didaId === task.didaId));
+                        if (completed) await this.restoreCompletedTask(completed);
+                    }
+                });
+            }
             if (this.settings.accessToken && task.didaId) {
                 setTimeout(async () => {
                     try {
@@ -2624,6 +2729,35 @@ export default class DidaSyncPlugin extends Plugin {
                 completionTimeKnown: false
             });
         }
+    }
+
+    async confirmDeleteTask(task: DidaTask): Promise<boolean> {
+        const getIndex = () => this.settings.tasks.findIndex(item => item.id === task.id);
+        if (getIndex() === -1) return false;
+        const count = task.didaId && this.settings.accessToken
+            ? (await this.findFilesWithDidaId(task.didaId)).length : 0;
+        const confirmed = await new Promise<boolean>(resolve => {
+            const modal = new Modal(this.app);
+            let accepted = false;
+            modal.setTitle(this.t("taskActions.deleteTask"));
+            modal.contentEl.createEl("p", { text: this.t("taskView.deleteTaskConfirm", { title: task.title }) });
+            if (count) modal.contentEl.createEl("p", { text: this.t("taskActions.deleteLinked", { count }) });
+            const actions = modal.contentEl.createDiv("modal-button-container");
+            const cancel = actions.createEl("button", { text: this.t("common.cancel") });
+            cancel.onclick = () => modal.close();
+            actions.createEl("button", { cls: "mod-warning", text: this.t("taskActions.deleteTask") }).onclick = () => {
+                accepted = true;
+                modal.close();
+            };
+            modal.onClose = () => resolve(accepted);
+            modal.open();
+            cancel.focus();
+        });
+        if (!confirmed) return false;
+        const index = getIndex();
+        if (index === -1) return false;
+        await this.deleteTask(index);
+        return true;
     }
 
     async deleteTask(index: number) {
@@ -3330,6 +3464,13 @@ export default class DidaSyncPlugin extends Plugin {
         if (Object.entries(patch).every(([key, value]) => live[key as keyof DidaTask] === value)) {
             if (projectId) await this.nativeTaskSyncManager.projectTask(live, false, true);
             return;
+        }
+        if (patch.priority !== undefined && patch.priority !== (live.priority || 0)) {
+            if (Object.keys(patch).length === 1 && !projectId) {
+                await this.setTaskPriority(live, patch.priority);
+                return;
+            }
+            this.offerPriorityUndo(live, live.priority || 0, patch.priority);
         }
         Object.assign(live, patch, { updatedAt: new Date().toISOString() });
         await this.saveSettings();

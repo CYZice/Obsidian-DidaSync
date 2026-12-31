@@ -12,7 +12,7 @@ import { resolveTaskIndex } from '../taskIndex';
 import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeIndex, buildDidaTaskTreeNode, DidaTaskTreeNode, getDidaTaskPath, getDidaTaskTreeKey, getDidaTaskTreeKeys, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from '../taskTree';
 import { CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRecord, DidaNoteSyncRunState, DidaTask, DUPLICATE_LOCAL_FILE_MARKER, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, TaskScheduleInput } from '../types';
 import { formatFullDate, formatMonthDay, formatMonthName, formatMonthShort, formatWeekdayNarrow, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, weekdayDate } from '../i18n';
-import { GridSlot, layoutDay, clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from '../timeGrid';
+import { GridSlot, layoutDay, getTimeGridInterval, clampMinutes, dateAtMinutes, getTimeGridDay, getTimeGridRange, gridStartMinutes, isAllDayTimeGridTask, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from '../timeGrid';
 import { appendValidatedSvg, compareProjectGroups, createTaskDetailCheckbox, debounce, getTimerRemainingSeconds, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, setIconElement, setTextWithIcon, translateRepeatFlag, updateTaskCheckItemCount } from '../utils';
 
 export const TASK_VIEW_TYPE = "dida-task-view";
@@ -52,6 +52,7 @@ export class TaskView extends ItemView {
         ScopedPopup.activeWithin(panel)?.close();
         panel.remove();
         this.calendarPanel = undefined;
+        window.setTimeout(() => this.flushTaskRefresh(), 0);
     }
 
     private stopDayView() {
@@ -1259,6 +1260,9 @@ export class TaskView extends ItemView {
         };
         document.addEventListener("visibilitychange", handleVisibilityChange);
         this.eventCleanupHandlers.push(() => document.removeEventListener("visibilitychange", handleVisibilityChange));
+        const flushAfterBlur = () => window.setTimeout(() => this.flushTaskRefresh(), 0);
+        this.containerEl.addEventListener("focusout", flushAfterBlur);
+        this.eventCleanupHandlers.push(() => this.containerEl.removeEventListener("focusout", flushAfterBlur));
         this.renderTaskList();
     }
 
@@ -1283,7 +1287,8 @@ export class TaskView extends ItemView {
         if (this.dateFilter) {
             const today = new Date();
             today.setHours(0, 0, 0, 0);
-            const taskDate = task.startDate ? new Date(task.startDate) : null;
+            const scheduled = task.startDate || task.dueDate;
+            const taskDate = scheduled ? new Date(scheduled) : null;
             if (taskDate) taskDate.setHours(0, 0, 0, 0);
 
             let show = false;
@@ -1378,9 +1383,9 @@ export class TaskView extends ItemView {
     }
 
     private createDefaultTaskComposerSchedule(): TaskScheduleInput {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const date = today.toISOString();
+        const base = this.viewMode === "timeblock" ? this.selectedDate : this.dateFilter === "today" ? new Date() : null;
+        if (!base) return { startDate: null, dueDate: null, isAllDay: false, repeatFlag: null };
+        const date = dateAtMinutes(base, 0).toISOString();
         return { startDate: date, dueDate: date, isAllDay: true, repeatFlag: null };
     }
 
@@ -1436,7 +1441,9 @@ export class TaskView extends ItemView {
         this.removeTaskComposerOutsidePointerHandler();
         this.taskComposerPreviousSearchQuery = searchQuery;
         this.taskComposerTitle = searchQuery;
-        this.taskComposerProjectId = "inbox";
+        const query = searchQuery.trim().toLowerCase();
+        const project = query ? this.plugin.getAvailableProjectConfigs().find(item => item.name.toLowerCase() === query) : undefined;
+        this.taskComposerProjectId = project?.id || "inbox";
         this.taskComposerSchedule = this.createDefaultTaskComposerSchedule();
         this.isTaskComposerOpen = true;
         this.searchQuery = "";
@@ -2063,14 +2070,7 @@ export class TaskView extends ItemView {
         deleteBtn.onclick = (e) => {
             e.stopPropagation();
             e.preventDefault();
-            if (window.confirm(this.t("taskView.deleteConfirm"))) {
-                const idx = this.resolveTaskOriginalIndex(task);
-                if (idx === -1) {
-                    new Notice(this.t("taskView.notFoundDelete"));
-                    return;
-                }
-                this.deleteTask(idx);
-            }
+            void this.plugin.confirmDeleteTask(task).catch(error => new Notice(String(error)));
         };
 
         const syncStatusSpan = rightButtons.createEl("span", {
@@ -2132,7 +2132,28 @@ export class TaskView extends ItemView {
         row.scrollIntoView({ block: "nearest" });
     }
 
+    private scheduleDragging = false;
+    private taskRefreshPending = false;
+    private refreshBlocked() {
+        const active = this.containerEl.ownerDocument.activeElement;
+        return this.scheduleDragging || !!this.calendarPanel || this.isTaskComposerOpen ||
+            (!!active && this.containerEl.contains(active) &&
+                !!active.closest("textarea, input:not([type=checkbox]), [contenteditable=true]"));
+    }
+
+    requestTaskRefresh() {
+        this.taskRefreshPending = true;
+        this.flushTaskRefresh();
+    }
+
+    private flushTaskRefresh() {
+        if (!this.taskRefreshPending || this.refreshBlocked()) return;
+        this.taskRefreshPending = false;
+        void this.renderTaskList({ preserveSearch: true });
+    }
+
     async renderTaskList(options: { preserveSearch?: boolean; reveal?: DidaTask } = {}) {
+        this.taskRefreshPending = false;
         this.taskDetailMenu.close();
         this.stopDayView();
         this.monthPreviewObserver?.disconnect();
@@ -2428,6 +2449,28 @@ export class TaskView extends ItemView {
                     }
                     projectMap.get(rootProjectName).push(root);
                 });
+
+                if (this.dateFilter && matchedTasks.length) {
+                    const dates = new Map<string, { roots: Set<DidaTask>; matches: DidaTask[] }>();
+                    for (const task of matchedTasks) {
+                        const key = getCalendarDateKey(new Date(task.startDate || task.dueDate!));
+                        const group = dates.get(key) || { roots: new Set<DidaTask>(), matches: [] };
+                        group.roots.add(this.resolveVisibleRootTask(task, taskByKey));
+                        group.matches.push(task);
+                        dates.set(key, group);
+                    }
+                    for (const [key, { roots, matches }] of [...dates].sort(([a], [b]) => a.localeCompare(b))) {
+                        const details = taskListContainer.createEl("details", { cls: "dida-date-group" });
+                        details.open = true;
+                        details.createEl("summary", { text: formatMonthDay(new Date(key + "T00:00:00"), this.getLanguage()) });
+                        const groupSets = buildDidaTaskFilterSets(tasks as DidaTask[], matches, canIncludeTaskInFilteredTree);
+                        for (const root of sortDidaTasksForTree([...roots])) {
+                            this.renderTaskTreeItem(details, root, taskTreeIndex.childrenByParentId,
+                                groupSets.renderableTaskKeys, groupSets.matchedTaskKeys, groupSets.renderableTaskKeys);
+                        }
+                    }
+                    return;
+                }
 
                 if (projectMap.size === 0) {
                     taskListContainer.createEl("p", {
@@ -3119,6 +3162,8 @@ export class TaskView extends ItemView {
                 dayDiv.addClass("is-selected");
             }
 
+            dayDiv.dataset.didaScheduleDate = getCalendarDateKey(date);
+            this.bindScheduleDateDrop(dayDiv, date);
             dayDiv.onclick = () => {
                 this.selectedDate = new Date(date);
                 this.renderTaskList();
@@ -3271,12 +3316,14 @@ export class TaskView extends ItemView {
         completedTasks: DidaTask[],
         childrenByParentId: Map<string, DidaTask[]>
     ) {
+        this.bindScheduleDateDrop(cellEl, date);
         const dateHeader = cellEl.createDiv("dida-calendar-cell-header");
         const dateButton = dateHeader.createEl("button", {
             text: String(date.getDate()),
             cls: "dida-calendar-cell-date"
         });
         dateButton.title = this.t("taskView.viewDay");
+        dateHeader.createSpan({ cls: "dida-week-agenda-label", text: formatMonthDay(date, this.getLanguage()) + " " + this.getWeekdayTitle(date) });
         dateButton.onclick = () => {
             this.selectedDate = new Date(date);
             this.calendarDisplayDate = new Date(date);
@@ -3488,6 +3535,10 @@ export class TaskView extends ItemView {
         const todayKey = getCalendarDateKey(new Date());
         const selectedKey = this.selectedDate ? getCalendarDateKey(this.selectedDate) : "";
         const grid = weekContainer.createDiv("dida-calendar-week-grid");
+        const updateWidth = () => weekContainer.toggleClass("dida-week-agenda", weekContainer.clientWidth < 570);
+        updateWidth();
+        this.monthPreviewObserver = new ResizeObserver(updateWidth);
+        this.monthPreviewObserver.observe(weekContainer);
         for (let index = 0; index < 7; index++) {
             const date = new Date(range.startDate);
             date.setDate(date.getDate() + index);
@@ -3678,6 +3729,7 @@ export class TaskView extends ItemView {
             attr: { "aria-haspopup": "dialog" }
         });
         if (completed) chip.addClass("is-completed");
+        if (this.calendarMode === "week" && !completed) this.bindScheduleDragSource(chip, task);
         chip.setCssStyles({ backgroundColor: completed ? "" : this.getTaskColor(task) });
         chip.title = this.getTaskPathLabel(task);
         chip.textContent = task.title || this.t("common.untitledTask");
@@ -3700,9 +3752,7 @@ export class TaskView extends ItemView {
         const allDayTasks = tasks.filter(t => this.isAllDayTask(t));
         const timeTasks = tasks.filter(t => !this.isAllDayTask(t));
 
-        if (allDayTasks.length > 0) {
-            this.renderAllDayBlocks(blockContainer, allDayTasks, dayTasks);
-        }
+        this.renderAllDayBlocks(blockContainer, allDayTasks, dayTasks);
 
         if (tasks.length === 0) {
             blockContainer.createDiv("dida-timeline-empty-state").createEl("p", { text: this.t("timeline.noTasksToday") });
@@ -3714,6 +3764,8 @@ export class TaskView extends ItemView {
 
     renderAllDayBlocks(container: HTMLElement, tasks: DidaTask[], dayTasks: DidaTask[]) {
         const section = container.createDiv("dida-time-block-all-day-section");
+        section.dataset.didaAllDayDrop = "";
+        section.toggleClass("dida-empty-all-day", !tasks.length);
         const header = section.createDiv("dida-day-header");
         header.createSpan({ text: this.t("schedule.allDay") });
         header.createSpan({ cls: "dida-day-total", text: String(tasks.length) });
@@ -3723,7 +3775,7 @@ export class TaskView extends ItemView {
         const update = () => {
             const expanded = this.expandedDay === day;
             const columns = this.leaf.getRoot() === this.app.workspace.rootSplit
-                ? Math.min(tasks.length, Math.max(1, Math.floor((section.clientWidth + 6) / 306))) : 1;
+                ? Math.min(Math.max(1, tasks.length), Math.max(1, Math.floor((section.clientWidth + 6) / 306))) : 1;
             const limit = columns * 2;
             toggle.hidden = tasks.length <= limit;
             toggle.setAttribute("aria-expanded", String(expanded));
@@ -3741,32 +3793,13 @@ export class TaskView extends ItemView {
             const item = grid.createDiv("dida-time-block-item dida-time-block-all-day");
             item.style.setProperty("--task-color", this.getTaskColor(task));
             item.setAttribute("data-task-id", task.id);
-            item.setAttribute("draggable", "true");
+            this.bindScheduleDragSource(item, task);
             item.title = this.getTaskPathLabel(task);
             const depth = this.getTimeBlockDepth(task);
             if (depth > 0) {
                 item.classList.add("dida-time-block-subtask");
                 item.setCssStyles({ marginLeft: `${18 * depth}px`, width: `calc(100% - ${18 * depth}px)` });
             }
-
-            item.addEventListener("dragstart", (e) => {
-                const target = e.target as HTMLElement;
-                if (target && target.isContentEditable) {
-                    e.preventDefault();
-                    return;
-                }
-                if (e.dataTransfer) {
-                    e.dataTransfer.setData("text/plain", task.id);
-                    e.dataTransfer.effectAllowed = "move";
-                }
-                item.classList.add("dragging");
-            });
-
-            item.addEventListener("dragend", () => {
-                item.classList.remove("dragging");
-                const preview = container.querySelector<HTMLElement>(".dida-time-block-drag-preview");
-                if (preview) preview.hidden = true;
-            });
 
             const checkbox = item.createEl("input", { type: "checkbox" });
             checkbox.checked = task.status === 2;
@@ -3813,10 +3846,7 @@ export class TaskView extends ItemView {
             deleteBtn.onclick = async (e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                if (confirm(this.t("taskView.deleteTaskConfirm", { title: task.title }))) {
-                    const idx = this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id);
-                    if (idx !== -1) await this.plugin.deleteTask(idx);
-                }
+                await this.plugin.confirmDeleteTask(task).catch(error => new Notice(String(error)));
             };
 
             item.onclick = event => {
@@ -3845,25 +3875,71 @@ export class TaskView extends ItemView {
         return gridStartMinutes((topPct / 100) * 1440, startHour);
     }
 
-    async handleTaskTimeRescheduling(taskId: string, newStartDate: Date | null, newEndDate: Date) {
-        const idx = this.plugin.settings.tasks.findIndex(t => t.id === taskId || t.didaId === taskId);
-        if (idx === -1) return;
+    private bindScheduleDragSource(element: HTMLElement, task: DidaTask) {
+        element.draggable = true;
+        element.ondragstart = event => {
+            if ((event.target as HTMLElement).isContentEditable || !event.dataTransfer) {
+                event.preventDefault();
+                return;
+            }
+            event.dataTransfer.setData("application/x-dida-schedule", task.id);
+            event.dataTransfer.effectAllowed = "move";
+            this.scheduleDragging = true;
+            element.addClass("dragging");
+        };
+        element.ondragend = () => {
+            element.removeClass("dragging");
+            this.containerEl.querySelectorAll(".is-schedule-drop-target").forEach(target => target.removeClass("is-schedule-drop-target"));
+            const preview = this.containerEl.querySelector<HTMLElement>(".dida-time-block-drag-preview");
+            if (preview) preview.hidden = true;
+            this.scheduleDragging = false;
+            this.flushTaskRefresh();
+        };
+    }
 
-        const task = this.plugin.settings.tasks[idx];
+    private bindScheduleDateDrop(element: HTMLElement, date: Date) {
+        element.ondragover = event => {
+            if (!event.dataTransfer?.types.includes("application/x-dida-schedule")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            element.addClass("is-schedule-drop-target");
+        };
+        element.ondragleave = event => {
+            if (!(event.relatedTarget instanceof Node) || !element.contains(event.relatedTarget)) {
+                element.removeClass("is-schedule-drop-target");
+            }
+        };
+        element.ondrop = event => {
+            element.removeClass("is-schedule-drop-target");
+            const id = event.dataTransfer?.getData("application/x-dida-schedule");
+            const task = this.plugin.settings.tasks.find(item => item.id === id);
+            if (!task) return;
+            event.preventDefault();
+            this.moveScheduleToDate(task, date);
+        };
+    }
 
-        task.isAllDay = false;
-        task.startDate = newStartDate?.toISOString() || null;
-        task.dueDate = newEndDate.toISOString();
-        task.updatedAt = new Date().toISOString();
+    private moveScheduleToDate(task: DidaTask, day: Date) {
+        const first = new Date(task.startDate || task.dueDate!);
+        const last = new Date(task.dueDate || task.startDate!);
+        const duration = +last - +first;
+        const offset = Math.round((Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) -
+            Date.UTC(first.getFullYear(), first.getMonth(), first.getDate())) / 86400000);
+        if (!offset) return;
+        first.setDate(first.getDate() + offset);
+        if (this.isAllDayTask(task)) last.setDate(last.getDate() + offset);
+        else last.setTime(+first + duration);
+        void this.handleTaskTimeRescheduling(task.id, task.startDate ? first : null, last, this.isAllDayTask(task));
+    }
 
-        await this.plugin.saveSettings();
-        await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
-
-        if (this.plugin.settings.accessToken && task.didaId) {
-            this.plugin.updateTaskInDidaList(task).catch(console.error);
-        }
-
-        this.plugin.refreshTaskView();
+    async handleTaskTimeRescheduling(taskId: string, newStartDate: Date | null, newEndDate: Date, isAllDay = false) {
+        const task = this.plugin.settings.tasks.find(item => item.id === taskId || item.didaId === taskId);
+        if (!task) return;
+        await this.plugin.rescheduleTask(task, {
+            isAllDay,
+            startDate: newStartDate?.toISOString() || null,
+            dueDate: newEndDate.toISOString()
+        });
     }
 
     renderTimeGrid(container: HTMLElement, tasks: DidaTask[], dayTasks: DidaTask[]) {
@@ -3900,6 +3976,7 @@ export class TaskView extends ItemView {
         };
         // Handle Drag and Drop for scheduling "All Day" tasks
         grid.addEventListener("dragover", (e) => {
+            if (!e.dataTransfer?.types.includes("application/x-dida-schedule")) return;
             e.preventDefault();
             const start = this.calculateMinutesFromY(e.clientY, grid.getBoundingClientRect(), startHour);
             preview.hidden = false;
@@ -3914,7 +3991,7 @@ export class TaskView extends ItemView {
         grid.addEventListener("drop", async (e) => {
             e.preventDefault();
             hidePreview();
-            const taskId = e.dataTransfer?.getData("text/plain");
+            const taskId = e.dataTransfer?.getData("application/x-dida-schedule");
             if (!taskId) return;
 
             const rect = grid.getBoundingClientRect();
@@ -4101,7 +4178,7 @@ export class TaskView extends ItemView {
             capacity = next;
             height = layer.clientHeight;
             layer.empty();
-            for (const slot of layoutDay<DidaTask>(tasks, startHour, capacity, 32 * 1440 / height)) {
+            for (const slot of layoutDay<DidaTask>(tasks, startHour, capacity, 32 * 1440 / height, this.selectedDate!)) {
                 let block: HTMLElement;
                 if (slot.tasks.length > 1) {
                     block = layer.createEl("button", { cls: "dida-time-block-task dida-day-overflow" });
@@ -4200,10 +4277,7 @@ export class TaskView extends ItemView {
         deleteBtn.onclick = async (e) => {
             e.stopPropagation();
             e.preventDefault();
-            if (confirm(this.t("taskView.deleteTaskConfirm", { title: task.title }))) {
-                const idx = this.resolveTaskOriginalIndex(task);
-                if (idx !== -1) await this.plugin.deleteTask(idx);
-            }
+            await this.plugin.confirmDeleteTask(task).catch(error => new Notice(String(error)));
         };
 
         let tooltip: HTMLElement | null = null;
@@ -4252,10 +4326,16 @@ export class TaskView extends ItemView {
 
     private bindTimeDrag(block: HTMLElement, slot: GridSlot<DidaTask>, preview: HTMLElement, duration: number) {
         const task = slot.tasks[0];
-        if (duration) {
-            block.createDiv("dida-time-block-resize-handle dida-time-block-resize-top");
-            block.createDiv("dida-time-block-resize-handle dida-time-block-resize-bottom");
-        }
+        const date = new Date(this.selectedDate!);
+        const hour = this.plugin.settings.timeBlockStartHour || 0;
+        const grid = block.closest<HTMLElement>(".dida-time-block-time-grid")!;
+        const first = +new Date(task.startDate || task.dueDate!);
+        const last = +new Date(task.dueDate || task.startDate!);
+        const range = getTimeGridRange(date, hour);
+        const interval = getTimeGridInterval(task, date, hour);
+        if (duration && first >= +range.start) block.createDiv("dida-time-block-resize-handle dida-time-block-resize-top");
+        if (duration && last <= +range.end) block.createDiv("dida-time-block-resize-handle dida-time-block-resize-bottom");
+
         let dragged = false;
         block.onclick = event => {
             if (dragged || (event.target as Element).closest("input,button,a,.dida-time-block-task-time,.dida-time-block-resize-handle")) return;
@@ -4264,56 +4344,108 @@ export class TaskView extends ItemView {
         block.onpointerdown = event => {
             dragged = false;
             const target = event.target as HTMLElement;
-            if (event.button !== 0 || !event.isPrimary || target.closest("input,button,[contenteditable],.dida-time-block-task-time")) return;
+            if (event.button !== 0 || !event.isPrimary || target.closest("input,button,a,[contenteditable],.dida-time-block-task-time")) return;
             const top = target.hasClass("dida-time-block-resize-top");
             const bottom = target.hasClass("dida-time-block-resize-bottom");
-            if (!top && !bottom && event.pointerType === "touch") return;
-            event.preventDefault();
-            block.setPointerCapture(event.pointerId);
-            const origin = (this.plugin.settings.timeBlockStartHour || 0) * 60;
-            const height = block.parentElement!.clientHeight;
-            const end = slot.start + duration;
-            let from = slot.start;
-            let to = end;
-            block.onpointermove = move => {
-                if (Math.abs(move.clientY - event.clientY) > 4) dragged = true;
-                const delta = snapMinutes((move.clientY - event.clientY) * 1440 / height);
-                if (!delta) {
-                    preview.hidden = true;
+            const hold = event.pointerType === "touch" && !top && !bottom;
+            const doc = block.ownerDocument;
+            let active = false;
+            let delta = 0;
+            let drop: HTMLElement | null = null;
+            const activate = () => {
+                if (!block.isConnected) return;
+                active = true;
+                this.scheduleDragging = true;
+                block.setPointerCapture(event.pointerId);
+                block.addClass("is-schedule-dragging");
+                block.closest(".dida-time-block-container")?.addClass("is-schedule-dragging");
+            };
+            const timer = hold ? window.setTimeout(activate, 350) : undefined;
+            if (!hold) {
+                event.preventDefault();
+                activate();
+            }
+            const keepTouch = (touch: TouchEvent) => {
+                if (active && touch.cancelable) touch.preventDefault();
+            };
+            if (hold) doc.addEventListener("touchmove", keepTouch, { passive: false, capture: true });
+            const cleanup = () => {
+                window.clearTimeout(timer);
+                doc.removeEventListener("touchmove", keepTouch, true);
+                doc.removeEventListener("pointermove", move);
+                doc.removeEventListener("pointerup", up);
+                doc.removeEventListener("pointercancel", cancel);
+                doc.removeEventListener("keydown", keydown, true);
+                if (block.hasPointerCapture(event.pointerId)) block.releasePointerCapture(event.pointerId);
+                preview.hidden = true;
+                block.removeClass("is-schedule-dragging");
+                block.closest(".dida-time-block-container")?.removeClass("is-schedule-dragging");
+                drop?.removeClass("is-schedule-drop-target");
+                this.scheduleDragging = false;
+                this.flushTaskRefresh();
+            };
+            const move = (next: PointerEvent) => {
+                if (next.pointerId !== event.pointerId) return;
+                const distance = Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY);
+                if (!active) {
+                    if (distance > 8) cleanup();
                     return;
                 }
-                if (top) from = clampMinutes(slot.start + delta, 0, end - TIME_GRID_STEP_MINUTES);
-                else if (bottom) to = clampMinutes(end + delta, slot.start + TIME_GRID_STEP_MINUTES);
-                else {
-                    from = clampMinutes(slot.start + delta, 0, Math.max(slot.start, 1440 - Math.max(duration, TIME_GRID_STEP_MINUTES)));
-                    to = from + duration;
+                if (distance > 4) dragged = true;
+                const nextDrop = !top && !bottom && dragged
+                    ? doc.elementFromPoint(next.clientX, next.clientY)?.closest<HTMLElement>("[data-dida-schedule-date],[data-dida-all-day-drop]") || null : null;
+                if (drop !== nextDrop) {
+                    drop?.removeClass("is-schedule-drop-target");
+                    drop = nextDrop;
+                    drop?.addClass("is-schedule-drop-target");
                 }
-                preview.hidden = from === slot.start && to === end;
-                preview.style.top = from / 14.4 + "%";
-                preview.style.height = Math.max(to - from, 30 * 1440 / height) / 14.4 + "%";
-                preview.setText(this.clockLabel(origin + from) + (to > from ? " – " + this.clockLabel(origin + to) : ""));
+                delta = snapMinutes((next.clientY - event.clientY) * 1440 / grid.clientHeight);
+                if (top) delta = Math.min(delta, duration - TIME_GRID_STEP_MINUTES);
+                if (bottom) delta = Math.max(delta, TIME_GRID_STEP_MINUTES - duration);
+                const from = interval?.start ?? slot.start;
+                const to = interval?.end ?? slot.end;
+                const y = clampMinutes(from + (bottom ? 0 : delta));
+                const end = clampMinutes(to + (top ? 0 : delta));
+                preview.hidden = !!drop || !delta || end < y;
+                preview.style.top = y / 14.4 + "%";
+                preview.style.height = Math.max(end - y, 20 * 1440 / grid.clientHeight) / 14.4 + "%";
+                preview.setText(this.clockLabel(hour * 60 + y) + " – " + this.clockLabel(hour * 60 + end));
             };
-            block.onlostpointercapture = () => {
-                preview.hidden = true;
-                block.onpointermove = block.onpointerup = null;
+            const up = (next: PointerEvent) => {
+                if (next.pointerId !== event.pointerId) return;
+                const target = drop;
+                cleanup();
+                if (!active || !dragged) return;
+                if (target?.hasAttribute("data-dida-all-day-drop")) {
+                    void this.handleTaskTimeRescheduling(task.id, null, dateAtMinutes(date, 0), true);
+                } else if (target?.dataset.didaScheduleDate) {
+                    this.moveScheduleToDate(task, new Date(target.dataset.didaScheduleDate + "T00:00:00"));
+                } else if (delta && grid.getBoundingClientRect().top <= next.clientY && grid.getBoundingClientRect().bottom >= next.clientY) {
+                    void this.handleTaskTimeRescheduling(task.id,
+                        task.startDate ? new Date(first + (bottom ? 0 : delta) * 60000) : null,
+                        new Date(last + (top ? 0 : delta) * 60000));
+                }
             };
-            block.onpointerup = () => {
-                if (preview.hidden) return;
-                preview.hidden = true;
-                void this.handleTaskTimeRescheduling(task.id,
-                    task.startDate ? dateAtMinutes(this.selectedDate!, origin + from) : null,
-                    dateAtMinutes(this.selectedDate!, origin + to));
+            const cancel = (next: PointerEvent) => {
+                if (next.pointerId === event.pointerId) cleanup();
             };
+            const keydown = (key: KeyboardEvent) => {
+                if (key.key !== "Escape") return;
+                key.preventDefault();
+                key.stopPropagation();
+                dragged = true;
+                cleanup();
+            };
+            doc.addEventListener("keydown", keydown, true);
+            doc.addEventListener("pointermove", move);
+            doc.addEventListener("pointerup", up);
+            doc.addEventListener("pointercancel", cancel);
         };
     }
 
     async toggleTask(index: number) {
         await this.plugin.toggleTask(index, { playSound: true });
         this.renderTaskList();
-    }
-
-    async deleteTask(index: number) {
-        await this.plugin.deleteTask(index);
     }
 
     toggleProjectCollapse(header: HTMLElement, container: HTMLElement, projectName: string) {
@@ -4874,20 +5006,7 @@ export class TaskView extends ItemView {
     async setTaskPriority(index: number, priority: number) {
         const task = this.plugin.settings.tasks[index];
         if (!task) return;
-        task.priority = priority;
-        task.updatedAt = new Date().toISOString();
-        await this.plugin.saveSettings();
-        if (task.didaId) {
-            await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
-        }
-        this.renderTaskList();
-        if (this.plugin.settings.accessToken && task.didaId) {
-            setTimeout(async () => {
-                try {
-                    await this.plugin.updateTaskInDidaList(task);
-                } catch (e) { }
-            }, 0);
-        }
+        await this.plugin.setTaskPriority(task, priority);
     }
 
     async saveTaskDetails(index: number, title: string, content: string, contentField: string = "content") {

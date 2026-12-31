@@ -343,6 +343,7 @@ export class TaskSyncService {
             const task = this.plugin.settings.tasks.find(item =>
                 item.id === operation.localTaskId || (!!operation.didaId && item.didaId === operation.didaId)
             );
+            if (task && this.plugin.hasPendingScheduleCommit?.(task)) continue;
             if (!this.outbox.isDue(operation)) {
                 const reason = operation.lastError || (operation.state === "permanent_failure" ? this.plugin.t("sync.retryStopped") : this.plugin.t("sync.retryWaiting"));
                 failed.push(reason);
@@ -725,6 +726,7 @@ export class TaskSyncService {
                         updatedCount++;
                     } else {
                         const local = this.plugin.settings.tasks[idx];
+                        if (this.plugin.hasPendingScheduleCommit?.(local)) continue;
                         const remoteKind = typeof remote.kind === "string" ? remote.kind.trim().toUpperCase() : "";
                         const pendingOperation = this.getPendingOperation(local);
                         if (pendingOperation && remoteKind !== "NOTE") {
@@ -1116,7 +1118,7 @@ export class TaskSyncService {
         }
     }
 
-    async updateTaskInDidaList(task: DidaTask, trackPending: boolean = true, clearOnSuccess: boolean = true, includeParent: boolean = true) {
+    async updateTaskInDidaList(task: DidaTask, trackPending: boolean = true, clearOnSuccess: boolean = true, includeParent: boolean = true, isCurrent = () => true, markFailure = trackPending) {
         if (task.didaId) {
             if (trackPending) await this.queueOperation(task, "upsert");
             let content = task.content || task.desc || "";
@@ -1152,6 +1154,7 @@ export class TaskSyncService {
                     throw new Error(this.plugin.t("error.updateTaskFailed", { status: res.status }) + this.formatErrorBody(errorBody));
                 }
                 const data = await this.readResponseJson(res, {});
+                if (!isCurrent()) return;
                 const updatedSchedule = mergeRemoteTaskSchedule(task, data);
                 task.dueDate = updatedSchedule.dueDate;
                 task.startDate = updatedSchedule.startDate;
@@ -1164,7 +1167,7 @@ export class TaskSyncService {
                 await this.plugin.saveSettings();
                 if (clearOnSuccess) await this.clearOperation(task);
             } catch (e) {
-                if (trackPending) await this.markOperationFailed(task, e);
+                if (isCurrent() && markFailure) await this.markOperationFailed(task, e);
                 throw e;
             }
         }

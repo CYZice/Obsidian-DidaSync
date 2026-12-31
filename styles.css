@@ -7283,3 +7283,22 @@ button.dida-day-overflow.is-short {
     outline: 2px solid var(--interactive-accent);
     outline-offset: 1px;
 }
+
+/* Schedule surfaces */
+.dida-time-block-item.dida-time-block-all-day {
+    background: var(--block-fill);
+    border-inline-start: 3px solid var(--task-color, var(--interactive-accent));
+}
+.dida-time-block-task:not(.dida-day-overflow) { touch-action: pan-y; }
+.dida-time-block-task.is-schedule-dragging { opacity: .55; }
+.dida-time-block-resize-handle { touch-action: none; }
+.dida-empty-all-day:not(.is-schedule-drop-target) { opacity: .65; }
+.is-schedule-drop-target { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+
+.dida-week-agenda-label { display: none; }
+.dida-week-agenda > .dida-calendar-weekday-row { display: none; }
+.dida-week-agenda .dida-calendar-week-grid { display: flex; flex-direction: column; overflow-y: auto; }
+.dida-week-agenda .dida-calendar-week-cell { flex: 0 0 auto; min-height: 0; }
+.dida-week-agenda .dida-calendar-cell-tasks { overflow: visible; }
+.dida-week-agenda .dida-week-agenda-label { display: inline; color: var(--text-muted); }
+.dida-date-group > summary { padding: 8px 4px; color: var(--text-muted); cursor: pointer; }

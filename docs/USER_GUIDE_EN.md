@@ -62,7 +62,7 @@ Use the view controls in the sidebar or main workspace to switch between the tas
 
 In day view, **All-day** shows up to two rows of tasks with a date but no specific time. Expand to see the rest. Select the clock to set a time or drag a task onto the grid on desktop to reserve an hour.
 
-Select an all-day task or a time block to edit it in the current pane. Drag a block to move it or drag its top or bottom edge to resize it. Overlapping tasks appear side by side. Select **+N** to see tasks grouped together when space is tight. Tasks with only a deadline appear at their due time. Select **Today** to jump to the current time.
+Select an all-day task or a time block to edit it in the current pane. Drag a block to move it or drag its top or bottom edge to resize it. Drop it on the all-day section to clear its time, or on a date in the day strip to move it to that date. On touch screens, long-press a block first. On desktop, press `Esc` to cancel a drag. In Week view, drag a task to another day to keep its start time and duration. Narrow Week views stack dates vertically. Overnight tasks appear in each grid they overlap. Use the Undo notice after rescheduling or changing a priority. Overlapping tasks appear side by side. Select **+N** to see tasks grouped together when space is tight. Tasks with only a deadline appear at their due time. Select **Today** to jump to the current time.
 
 ## MCP / AI integration
 

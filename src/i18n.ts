@@ -15,6 +15,12 @@ export type ResolvedLanguage = "en" | "zh";
 export type MessageParams = Record<string, string | number | null | undefined>;
 
 const en = {
+    "taskActions.updated": "Task updated",
+    "taskActions.undo": "Undo",
+    "taskActions.retry": "Retry",
+    "taskActions.saveFailed": "Could not save “{title}”.",
+    "taskActions.deleteLinked": "This also deletes the task from Dida. References in {count} linked files will no longer open the task.",
+    "taskActions.deleteTask": "Delete task",
     // ---------------------------------------------------------------- commands
     "cmd.openTaskView": "Open DidaSync",
     "cmd.openTaskViewMain": "Open task view in main workspace",
@@ -950,6 +956,12 @@ const en = {
 export type MessageKey = keyof typeof en;
 
 const zh: Record<MessageKey, string> = {
+    "taskActions.updated": "任务已更新",
+    "taskActions.undo": "撤销",
+    "taskActions.retry": "重试",
+    "taskActions.saveFailed": "「{title}」保存失败。",
+    "taskActions.deleteLinked": "这会同时删除滴答上的任务。{count} 个关联文件里的引用将无法再打开该任务。",
+    "taskActions.deleteTask": "删除任务",
     "cmd.openTaskView": "打开滴答清单",
     "cmd.openTaskViewMain": "在主工作区打开任务视图",
     "cmd.syncTasks": "手动双向同步",

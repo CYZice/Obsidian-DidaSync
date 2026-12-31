@@ -53,7 +53,7 @@ export interface GridSlot<T> {
 }
 
 /** Positions are minutes from the first grid hour. Minimum readable height is visual only. */
-export function layoutDay<T extends TimeGridTaskLike>(tasks: T[], startHour: number, capacity: number, minMinutes: number) {
+export function layoutDay<T extends TimeGridTaskLike>(tasks: T[], startHour: number, capacity: number, minMinutes: number, gridDate?: Date) {
     const slots: GridSlot<T>[] = [];
     for (const task of tasks) {
         const from = new Date(task.startDate || task.dueDate!);
@@ -61,7 +61,9 @@ export function layoutDay<T extends TimeGridTaskLike>(tasks: T[], startHour: num
         const duration = Math.max(0, (to.getTime() - from.getTime()) / 60000);
         if (!Number.isFinite(duration)) continue;
         const start = ((from.getHours() - startHour) * 60 + from.getMinutes() + 1440) % 1440;
-        slots.push({ tasks: [task], start, end: Math.max(start + minMinutes, Math.min(1440, start + duration)), column: 0, columns: 1 });
+        const interval = gridDate ? getTimeGridInterval(task, gridDate, startHour) : { start, end: start + duration };
+        if (!interval) continue;
+        slots.push({ tasks: [task], start: interval.start, end: Math.min(1440, Math.max(interval.start + minMinutes, interval.end)), column: 0, columns: 1 });
     }
     slots.sort((a, b) => a.start - b.start || b.end - a.end);
     const output: GridSlot<T>[] = [];
@@ -129,6 +131,18 @@ export function taskBelongsToTimeGridDate(task: TimeGridTaskLike, gridDate: Date
         return taskDay.getTime() === targetDay.getTime();
     }
 
+    return getTimeGridInterval(task, gridDate, startHour) !== null;
+}
+
+export function getTimeGridInterval(task: TimeGridTaskLike, gridDate: Date, startHour: number) {
+    const value = task.startDate || task.dueDate;
+    if (!value) return null;
+    const from = +new Date(value);
+    const due = +new Date(task.dueDate || value);
+    if (!Number.isFinite(from) || !Number.isFinite(due)) return null;
+    const to = Math.max(from, due);
     const { start, end } = getTimeGridRange(gridDate, startHour);
-    return taskDate.getTime() >= start.getTime() && taskDate.getTime() < end.getTime();
+    if (from >= +end || to < +start || (to === +start && from < to)) return null;
+    const minutes = (timestamp: number) => (timestamp - +start) * 1440 / (+end - +start);
+    return { start: minutes(Math.max(from, +start)), end: minutes(Math.min(to, +end)) };
 }
