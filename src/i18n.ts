@@ -427,6 +427,7 @@ const en = {
     "timeline.contentPlaceholder": "Content...",
     "timeline.checkItemPlaceholder": "Check item title",
     "timeline.addCheckItem": "Add check item",
+    "timeline.deleteCheckItem": "Delete check item: {title}",
 
     // -------------------------------------------------- completed tasks
     "completed.title": "Completed tasks",
@@ -1361,6 +1362,7 @@ const zh: Record<MessageKey, string> = {
     "timeline.contentPlaceholder": "内容...",
     "timeline.checkItemPlaceholder": "检查项标题",
     "timeline.addCheckItem": "添加检查项",
+    "timeline.deleteCheckItem": "删除检查项：{title}",
 
     "completed.title": "已完成任务",
     "completed.query": "查询",

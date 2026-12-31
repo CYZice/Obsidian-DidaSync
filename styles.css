@@ -2291,6 +2291,23 @@ button.dida-task-count-base:focus-visible {
     outline: none;
 }
 
+.dida-task-details > .dida-task-detail-content > .dida-task-detail-textarea {
+    min-height: 34px;
+}
+
+.dida-task-details .dida-task-detail-title-input:focus-visible,
+.dida-task-details .dida-task-detail-textarea:focus-visible,
+.dida-task-details .dida-task-detail-check-input:focus-visible {
+    box-shadow: inset 0 -1px var(--interactive-accent) !important;
+}
+
+.is-mobile .dida-task-details .dida-task-detail-checkbox,
+.is-mobile .dida-task-details .dida-task-detail-check-delete {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+}
+
 .dida-task-detail-footer {
     display: flex;
     align-items: center;
@@ -4238,6 +4255,7 @@ label+.dida-project-select {
 .dida-timeline-container {
     position: relative;
     min-height: 400px;
+    container-type: inline-size;
 }
 
 .dida-timeline-task-list {
@@ -5076,34 +5094,22 @@ button.dida-calendar-day-subtask-toggle {
     font-size: 14px;
 }
 
-/* 浮动操作按钮样式 */
-.dida-timeline-fab {
-    position: fixed;
-    bottom: 20px;
-    right: 30px;
-    width: 56px;
-    height: 56px;
-    background: var(--interactive-accent);
-    border-radius: 50%;
+.dida-timeline-header-actions {
     display: flex;
     align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-    transition: all 0.2s ease;
-    z-index: 1000;
+    gap: 8px;
+    flex-shrink: 0;
 }
 
-.dida-timeline-fab:hover {
-    background: var(--interactive-accent-hover);
-    transform: scale(1.05);
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+.dida-timeline-add-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
 }
 
-.dida-timeline-fab svg {
-    width: 24px;
-    height: 24px;
-    color: var(--text-on-accent);
+.dida-timeline-add-btn svg {
+    width: 17px;
+    height: 17px;
 }
 
 /* 添加任务弹窗中的日期选择样式 */
@@ -7322,3 +7328,39 @@ button.dida-day-overflow.is-short {
 .dida-week-agenda .dida-week-agenda-label { display: inline; color: var(--text-muted); }
 .dida-date-group > summary { padding: 8px 4px; color: var(--text-muted); cursor: pointer; }
 .dida-todo-progress { font-size: var(--font-smallest); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.dida-task-detail-reference-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline-start: auto;
+}
+
+.dida-task-details .dida-task-detail-reference-actions .dida-task-detail-link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 2px 4px;
+    color: var(--text-muted) !important;
+}
+
+.dida-task-detail-link-btn svg {
+    flex-shrink: 0;
+    width: 13px;
+    height: 13px;
+}
+
+.dida-task-detail-link-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@container (max-width: 400px) {
+    .dida-timeline-task-list { padding-left: 52px; }
+    .dida-timeline-element-container { left: -52px; width: 42px; }
+    .dida-timeline-task-item { margin-inline-start: 12px; padding-inline: 10px; }
+}

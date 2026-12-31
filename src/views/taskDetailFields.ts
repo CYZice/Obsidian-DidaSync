@@ -9,12 +9,30 @@ export function detailField(parent: HTMLElement, value: string, placeholder: str
     field.value = value || "";
     field.placeholder = placeholder;
     if (title) field.spellcheck = false;
+    const win = field.ownerDocument.defaultView;
+    const inline = !!field.closest(".dida-task-details");
+    if (inline && CSS.supports("field-sizing", "content")) {
+        field.style.setProperty("field-sizing", "content");
+        return field;
+    }
     const grow = () => {
         field.style.height = "auto";
-        field.style.height = Math.max(title ? 24 : 64, field.scrollHeight) + "px";
+        field.style.height = field.scrollHeight + "px";
     };
     field.addEventListener("input", grow);
-    window.requestAnimationFrame(grow);
+    win?.requestAnimationFrame(grow);
+    if (inline) {
+        let width = 0;
+        const observer = new ResizeObserver(([entry]) => {
+            if (!field.isConnected) {
+                observer.disconnect();
+            } else if (entry.contentRect.width !== width) {
+                width = entry.contentRect.width;
+                grow();
+            }
+        });
+        observer.observe(parent);
+    }
     return field;
 }
 
