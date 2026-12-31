@@ -27,7 +27,51 @@ const originalLoad = (Module as any)._load;
 const { SyncManager } = require("../src/managers/SyncManager");
 const buildApiUrl = (path: string) => `https://api.dida365.com/open/v1${path}`;
 
+async function testQueuedEditSurvivesOlderSuccessfulUpdate() {
+    const task = { id: "local", didaId: "remote", projectId: "p1", title: "Queued edit", status: 0, priority: 1 };
+    let pauseNextSave = false;
+    let resumeSave: () => void;
+    let signalSaveStarted: () => void;
+    const saveStarted = new Promise<void>(resolve => { signalSaveStarted = resolve; });
+    const writes: number[] = [];
+    const plugin = withTestTranslator({
+        settings: { tasks: [task], pendingSyncOperations: [] },
+        getUserTimeZone: () => "UTC",
+        async saveSettings() {
+            if (!pauseNextSave) return;
+            pauseNextSave = false;
+            await new Promise<void>(resolve => {
+                resumeSave = resolve;
+                signalSaveStarted();
+            });
+        },
+        apiClient: {
+            buildApiUrl,
+            async makeAuthenticatedRequest(_url: string, options: any) {
+                writes.push(JSON.parse(options.body).priority);
+                return { ok: true, json: async () => ({}) };
+            }
+        }
+    });
+    const manager = new SyncManager(plugin);
+    await manager.queueOperation(task, "upsert");
+    pauseNextSave = true;
+    let current = true;
+    const firstUpdate = manager.updateTaskInDidaList(task, false, true, true, () => current, true);
+    await saveStarted;
+    current = false;
+    task.priority = 5;
+    const latest = await manager.queueOperation(task, "upsert");
+    resumeSave();
+    await firstUpdate;
+    assert.deepEqual(plugin.settings.pendingSyncOperations, [latest], "an older response must not clear the new edit");
+    await manager.updateTaskInDidaList(task, false);
+    assert.deepEqual(writes, [1, 5]);
+    assert.deepEqual(plugin.settings.pendingSyncOperations, []);
+}
+
 async function run() {
+    await testQueuedEditSurvivesOlderSuccessfulUpdate();
     const calls: any[] = [];
     const task: any = {
         id: "local-child",

@@ -307,14 +307,14 @@ export class TaskSyncService {
             }
             return;
         }
-        await this.outbox.enqueue(task, type, payload);
+        return this.outbox.enqueue(task, type, payload);
     }
 
-    async clearOperation(task: DidaTask) {
+    async clearOperation(task: DidaTask, expected?: PendingSyncOperation) {
         const current = this.getPendingOperations();
-        const remaining = current.filter(operation =>
-            operation.localTaskId !== task.id && (!task.didaId || operation.didaId !== task.didaId)
-        );
+        const remaining = current.filter(operation => expected
+            ? operation !== expected
+            : operation.localTaskId !== task.id && (!task.didaId || operation.didaId !== task.didaId));
         if (remaining.length === current.length) return;
         this.plugin.settings.pendingSyncOperations = remaining;
         if (!remaining.some((operation) => operation.localTaskId === task.id && operation.type === "placement")) {
@@ -1138,11 +1138,13 @@ export class TaskSyncService {
 
     async updateTaskInDidaList(task: DidaTask, trackPending: boolean = true, clearOnSuccess: boolean = true, includeParent: boolean = true, isCurrent = () => true, markFailure = trackPending) {
         if (task.didaId) {
-            if (trackPending) await this.queueOperation(task, "upsert");
+            const operation = trackPending ? await this.queueOperation(task, "upsert") : this.getPendingOperation(task);
+            const stillCurrent = () => isCurrent() && this.getPendingOperation(task) === operation;
             let content = task.content || task.desc || "";
             const remoteParentId = await this.resolveRemoteParentId(task);
             // 滴答的更新接口要求 projectId 必须是非空字符串，收集箱任务也要带上
             const remoteProjectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
+            if (!stillCurrent()) return;
             const payload: any = {
                 id: task.didaId,
                 projectId: remoteProjectId,
@@ -1172,7 +1174,7 @@ export class TaskSyncService {
                     throw new Error(this.plugin.t("error.updateTaskFailed", { status: res.status }) + this.formatErrorBody(errorBody));
                 }
                 const data = await this.readResponseJson(res, {});
-                if (!isCurrent()) return;
+                if (!stillCurrent()) return;
                 const updatedSchedule = mergeRemoteTaskSchedule(task, data);
                 task.dueDate = updatedSchedule.dueDate;
                 task.startDate = updatedSchedule.startDate;
@@ -1183,9 +1185,10 @@ export class TaskSyncService {
                 if (data.priority !== undefined) task.priority = data.priority;
                 if (task.status === 2) await this.completeTaskInDida(task);
                 await this.plugin.saveSettings();
-                if (clearOnSuccess) await this.clearOperation(task);
+                // The save above can yield to another edit, whose queue entry must survive.
+                if (clearOnSuccess && operation) await this.clearOperation(task, operation);
             } catch (e) {
-                if (isCurrent() && markFailure) await this.markOperationFailed(task, e);
+                if (operation && markFailure && stillCurrent()) await this.outbox.markFailed(operation, e);
                 throw e;
             }
         }

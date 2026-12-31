@@ -51,6 +51,7 @@ export class SyncOutbox {
         this.host.settings.pendingSyncOperations = operations.filter(operation => operation.localTaskId !== task.id);
         this.host.settings.pendingSyncOperations.push(next);
         await this.host.saveSettings();
+        return next;
     }
 
     async remove(operation: PendingSyncOperation) {

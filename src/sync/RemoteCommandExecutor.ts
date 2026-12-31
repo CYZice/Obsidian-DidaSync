@@ -6,11 +6,12 @@ export class RemoteCommandExecutor {
 
     async execute(operation: PendingSyncOperation, command: () => Promise<void>) {
         await this.outbox.markStarted(operation);
+        if (!this.outbox.list().includes(operation)) return;
         try {
             await command();
             if (this.outbox.list().includes(operation)) await this.outbox.remove(operation);
         } catch (error) {
-            await this.outbox.markFailed(operation, error);
+            if (this.outbox.list().includes(operation)) await this.outbox.markFailed(operation, error);
             throw error;
         }
     }
