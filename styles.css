@@ -630,8 +630,6 @@ button.dida-task-status-toggle.is-completed {
 }
 .dida-linked-task .dida-task-detail-footer button {
     font-size: inherit;
-}
-.dida-linked-task .dida-task-detail-footer button:not(.mod-cta) {
     background: transparent;
     box-shadow: none;
     height: 24px;
@@ -643,11 +641,6 @@ button.dida-task-status-toggle.is-completed {
 .dida-linked-task .dida-task-detail-project span:last-child {
     overflow: hidden;
     text-overflow: ellipsis;
-}
-.dida-linked-task .mod-cta {
-    margin-left: auto;
-    padding-inline: 12px;
-    height: 26px;
 }
 
 .dida-task-create-popup {
@@ -5875,74 +5868,76 @@ button.dida-calendar-day-subtask-toggle {
     font-size: 11px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup {
-    width: min(252px, calc(100vw - 24px));
-    max-width: min(252px, calc(100vw - 24px));
-    padding: 8px;
-    max-height: calc(100vh - 32px);
+.dida-calendar-popup.dida-task-date-popup {
+    width: min(272px, calc(100vw - 16px));
+    padding: 8px 10px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-picker {
+.dida-calendar-popup.dida-task-date-popup.dida-sidebar-date-popup {
+    width: min(252px, calc(100vw - 16px));
+}
+
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-picker {
     padding-top: 0;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-controls {
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-controls {
     gap: 5px;
     min-height: 24px;
     padding: 0 0 6px;
     margin-bottom: 4px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-schedule-mode-switch button {
+.dida-calendar-popup.dida-task-date-popup .dida-schedule-mode-switch button {
     min-height: 22px;
     padding: 1px 8px;
     font-size: 11px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-time-row {
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-time-row {
     gap: 3px;
     font-size: 11px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-time-select {
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-time-select {
     min-width: 58px;
     height: 22px;
     font-size: 11px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-calendar-nav {
+.dida-calendar-popup.dida-task-date-popup .dida-calendar-nav {
     padding: 1px 0 3px;
     min-height: 26px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-calendar-nav button {
+.dida-calendar-popup.dida-task-date-popup .dida-calendar-nav button {
     width: 22px;
     height: 22px;
     min-height: 22px;
     padding: 0;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-calendar-month-label {
+.dida-calendar-popup.dida-task-date-popup .dida-calendar-month-label {
     font-size: 13px;
     font-weight: 600;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-calendar-week-header {
+.dida-calendar-popup.dida-task-date-popup .dida-calendar-week-header {
     margin-bottom: 2px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-calendar-week-day {
+.dida-calendar-popup.dida-task-date-popup .dida-calendar-week-day {
     font-size: 10px;
     line-height: 16px;
     padding: 0;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-calendar-grid {
+.dida-calendar-popup.dida-task-date-popup .dida-calendar-grid {
     gap: 1px;
     margin-bottom: 2px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-calendar .dida-calendar-day {
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-calendar .dida-calendar-day {
     width: 23px;
     height: 23px;
     min-height: 23px;
@@ -5950,13 +5945,13 @@ button.dida-calendar-day-subtask-toggle {
     line-height: 23px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-actions {
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-actions {
     margin-top: 6px;
     gap: 4px;
     justify-content: flex-end;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-actions button {
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-actions button {
     height: 24px;
     min-height: 24px;
     padding: 0 6px;
@@ -6992,7 +6987,7 @@ button.dida-day-overflow.is-short {
    目标：和任务列表按钮一致（1px 描边 + 圆角 + hover / 焦点反馈）。
    注：styles.css 同名选择器多处定义、后者生效，因此本段统一追加到文件末尾。
    覆盖三种上下文：默认弹窗 .dida-calendar-popup、
-   侧边栏紧凑弹窗 .dida-calendar-popup.dida-sidebar-date-popup、
+   侧边栏紧凑弹窗 .dida-calendar-popup.dida-task-date-popup、
    编辑器行内日历 .task-action-menu-inline.task-action-menu-with-calendar。
    ============================================================ */
 
@@ -7027,7 +7022,7 @@ button.dida-day-overflow.is-short {
 }
 
 /* 月份导航——侧边栏紧凑弹窗 */
-.dida-calendar-popup.dida-sidebar-date-popup .dida-calendar-nav button {
+.dida-calendar-popup.dida-task-date-popup .dida-calendar-nav button {
     width: 24px;
     height: 24px;
     min-height: 24px;
@@ -7075,7 +7070,7 @@ button.dida-day-overflow.is-short {
     margin-top: 8px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-actions,
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-actions,
 .task-action-menu-inline.task-action-menu-with-calendar .dida-task-schedule-actions {
     gap: 6px;
     margin-top: 6px;
@@ -7235,7 +7230,7 @@ button.dida-day-overflow.is-short {
 }
 
 /* 紧凑上下文（侧边栏弹窗 / 编辑器行内菜单）缩放 */
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-actions .dida-task-schedule-repeat-row,
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-actions .dida-task-schedule-repeat-row,
 .task-action-menu-inline.task-action-menu-with-calendar .dida-task-schedule-actions .dida-task-schedule-repeat-row {
     height: 32px;
     min-height: 32px;
@@ -7244,7 +7239,7 @@ button.dida-day-overflow.is-short {
     font-size: 12px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-actions .dida-task-schedule-main button,
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-actions .dida-task-schedule-main button,
 .task-action-menu-inline.task-action-menu-with-calendar .dida-task-schedule-actions .dida-task-schedule-main button {
     height: 30px;
     min-height: 30px;
@@ -7252,7 +7247,7 @@ button.dida-day-overflow.is-short {
     font-size: 12px;
 }
 
-.dida-calendar-popup.dida-sidebar-date-popup .dida-task-schedule-actions .dida-task-schedule-extra button,
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-actions .dida-task-schedule-extra button,
 .task-action-menu-inline.task-action-menu-with-calendar .dida-task-schedule-actions .dida-task-schedule-extra button {
     font-size: 11px;
 }
@@ -7300,25 +7295,20 @@ button.dida-day-overflow.is-short {
 .dida-time-block-resize-handle { touch-action: none; }
 .dida-empty-all-day:not(.is-schedule-drop-target) { opacity: .65; }
 .is-schedule-drop-target { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
-.dida-calendar-chip-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.dida-calendar-chip-row > .dida-calendar-task-chip { flex: 1; min-width: 0; }
-.dida-calendar-note { flex: 0 0 auto; }
-.dida-time-block-task > .dida-calendar-note { position: absolute; inset-inline-end: 26px; top: 3px; }
 
-.dida-calendar-popup.dida-linked-date-popup {
-    width: min(312px, calc(100vw - 24px));
-    padding: 9px 11px;
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-main {
+    flex-wrap: wrap;
+    gap: 4px;
 }
-.dida-linked-date-popup .dida-task-schedule-controls { margin-bottom: 2px; }
-.dida-linked-date-popup .dida-calendar-nav { margin-bottom: 2px; }
-.dida-linked-date-popup .dida-calendar-week-header,
-.dida-linked-date-popup .dida-calendar-grid { gap: 2px; }
-.dida-calendar-popup.dida-linked-date-popup .dida-task-schedule-main button { flex: 0 0 auto; }
-.dida-calendar-popup.dida-linked-date-popup .dida-task-schedule-primary { margin-inline-start: auto; }
-.is-mobile .dida-linked-date-popup .dida-task-schedule-calendar .dida-calendar-day {
-    width: min(100%, 40px);
-    height: 40px;
-    min-height: 40px;
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-main button { flex: 0 0 auto; }
+.dida-calendar-popup.dida-task-date-popup .dida-task-schedule-primary { margin-inline-start: auto; }
+.is-mobile .dida-calendar-popup.dida-task-date-popup {
+    width: min(312px, calc(100vw - 16px));
+}
+.is-mobile .dida-calendar-popup.dida-task-date-popup .dida-task-schedule-calendar .dida-calendar-day {
+    width: min(100%, 36px);
+    height: 36px;
+    min-height: 36px;
 }
 .dida-week-agenda-label { display: none; }
 .dida-week-agenda > .dida-calendar-weekday-row { display: none; }

@@ -24,6 +24,7 @@ class FakeElement {
     className = "";
     styles: Record<string, string> = {};
     onclick: ((event?: unknown) => void) | null = null;
+    rect = { top: 0, left: 0, right: 400, bottom: 600, width: 400, height: 600 };
 
     createDiv(className: string = "") {
         const child = new FakeElement();
@@ -38,7 +39,7 @@ class FakeElement {
     }
 
     getBoundingClientRect() {
-        return { top: 0, left: 0, right: 400, bottom: 600, width: 400, height: 600 };
+        return this.rect;
     }
 
     contains(target: FakeElement) {
@@ -93,6 +94,14 @@ const windowListeners = new Map<string, Set<unknown>>();
     }
 };
 (globalThis as any).Element = FakeElement;
+(globalThis as any).DOMRect = class {
+    right: number;
+    bottom: number;
+    constructor(public left: number, public top: number, public width: number, public height: number) {
+        this.right = left + width;
+        this.bottom = top + height;
+    }
+};
 
 function emitDocument(type: string, event: unknown = {}) {
     for (const listener of listeners.get(type) || []) (listener as (event: unknown) => void)(event);
@@ -118,6 +127,14 @@ assert.ok(popup.container, "clicking the related repeat popup should keep the sc
 repeatOverlay.remove();
 emitDocument("pointerdown", { target: new FakeElement() });
 assert.equal(body.children.length, 0, "clicking elsewhere in Obsidian should close both popup layers");
+
+const narrowScope = new FakeElement();
+narrowScope.rect = { top: 40, left: 210, right: 440, bottom: 290, width: 230, height: 250 };
+const bounded = new ScopedPopup(null, narrowScope as any);
+bounded.open(() => {});
+assert.equal(bounded.container.styles.maxWidth, "174px", "popup fits the visible part of a narrow pane");
+assert.equal(bounded.container.styles.maxHeight, "234px");
+bounded.close();
 
 const overlayFreePopup = new ScopedPopup(null, scope as any, "", false);
 overlayFreePopup.open(container => container.createDiv("calendar-content"));

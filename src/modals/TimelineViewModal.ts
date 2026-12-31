@@ -721,7 +721,7 @@ export class TimelineViewModal {
                 if (liveIndex !== -1) await this.updateTimelineTaskSchedule(liveIndex, date, isAllDay, endDate, repeatFlag);
             }, dateChip, this.plugin, index, { popupClass: "dida-sidebar-date-popup", parentBackdrop: this.overlayElement }).open();
         };
-        renderTaskDetailReferences(footer, this.plugin, currentTask);
+        renderTaskDetailReferences(footer, this.plugin, currentTask, () => { void this.close(); });
     }
 
     private priorityLabel(priority: number): string {

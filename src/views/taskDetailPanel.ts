@@ -132,9 +132,11 @@ export function renderTaskDetailPanel(panel: HTMLElement, plugin: DidaSyncPlugin
     return { footer, flush };
 }
 
-export function renderTaskDetailReferences(footer: HTMLElement, plugin: DidaSyncPlugin, task: DidaTask) {
+export function renderTaskDetailReferences(footer: HTMLElement, plugin: DidaSyncPlugin, task: DidaTask, onOpen?: () => void) {
     const id = task.didaId;
     if (!id) return;
+    const reportError = (error: unknown) => { new Notice(String(error)); };
+    const noteOpened = () => { if (footer.isConnected) onOpen?.(); };
     void plugin.findFilesWithDidaId(id).then(files => {
         if (!footer.isConnected || !files.length) return;
         const actions = footer.createDiv("dida-task-detail-reference-actions");
@@ -146,13 +148,13 @@ export function renderTaskDetailReferences(footer: HTMLElement, plugin: DidaSync
         });
         setIconElement(jump, "file-text");
         jump.createSpan({ text: label });
-        jump.onclick = () => { void plugin.jumpToDidaIdInFile(id, jump); };
+        jump.onclick = () => { void plugin.jumpToDidaIdInFile(id, jump, noteOpened).catch(reportError); };
         const references = actions.createEl("button", {
             type: "button",
             cls: "clickable-icon",
             attr: { "aria-label": plugin.t("taskActions.references") }
         });
         setIconElement(references, "link-2");
-        references.onclick = () => { void plugin.showTaskReferences(id, references); };
-    }).catch(error => new Notice(String(error)));
+        references.onclick = () => { void plugin.showTaskReferences(id, references, noteOpened).catch(reportError); };
+    }).catch(reportError);
 }

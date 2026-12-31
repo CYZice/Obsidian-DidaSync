@@ -10,7 +10,6 @@ type OpenAction = (info: MarkdownFileInfo, lineNumber: number) => void;
 class NativeTaskActionWidget extends WidgetType {
     constructor(
         private lineNumber: number,
-        private linked: boolean,
         private onOpen: OpenAction,
         private t: Translator
     ) {
@@ -18,17 +17,17 @@ class NativeTaskActionWidget extends WidgetType {
     }
 
     eq(other: NativeTaskActionWidget) {
-        return other.lineNumber === this.lineNumber && other.linked === this.linked;
+        return other.lineNumber === this.lineNumber;
     }
 
     toDOM(view: EditorView) {
         const button = view.dom.ownerDocument.createElement("button");
         button.type = "button";
         button.className = "dida-native-task-action-widget";
-        const label = this.t(this.linked ? "nativeTask.openActions" : "nativeTask.addToDida");
+        const label = this.t("nativeTask.addToDida");
         button.setAttribute("aria-label", label);
         setTooltip(button, label, { classes: ["dida-native-task-tooltip"] });
-        setIcon(button, this.linked ? "circle-check" : "circle-plus");
+        setIcon(button, "circle-plus");
         button.onmousedown = event => event.preventDefault();
         button.onclick = event => {
             event.preventDefault();
@@ -54,9 +53,9 @@ function buildDecorations(view: EditorView, onOpen: OpenAction, enabled: () => b
             if (!seen.has(line.number)) {
                 seen.add(line.number);
                 const parsed = parseTaskLine(line.text);
-                if (parsed?.checkbox === " " && !/code|frontmatter/i.test(syntaxTree(view.state).resolveInner(line.from, 1).name)) {
+                if (parsed?.checkbox === " " && !parsed.didaId && !/code|frontmatter/i.test(syntaxTree(view.state).resolveInner(line.from, 1).name)) {
                     builder.add(line.to, line.to, Decoration.widget({
-                        widget: new NativeTaskActionWidget(line.number - 1, !!parsed.didaId, onOpen, t),
+                        widget: new NativeTaskActionWidget(line.number - 1, onOpen, t),
                         side: 1
                     }));
                 }

@@ -1582,6 +1582,9 @@ export class TaskView extends ItemView {
                 text: field.value
             });
         });
+        renderTaskDetailReferences(details, this.plugin, task, () => {
+            if (taskItem.closest(".dida-calendar-panel")) this.closeCalendarPanel();
+        });
     }
 
     renderTaskFilterBar(container: HTMLElement) {
@@ -3453,7 +3456,6 @@ export class TaskView extends ItemView {
                 expandedButton = row.querySelector(".dida-task-details") ? button : undefined;
                 expandedButton?.setAttribute("aria-expanded", "true");
             };
-            this.addCalendarNoteButton(heading, task);
             if (task === selectedTask) selectedButton = button;
 
             if (children.length === 0) return;
@@ -3724,8 +3726,7 @@ export class TaskView extends ItemView {
     }
 
     private renderCalendarTaskChip(container: HTMLElement, { task, completed }: CalendarTaskEntry, openInDialog: () => void) {
-        const row = container.createDiv("dida-calendar-chip-row");
-        const chip = row.createEl("button", {
+        const chip = container.createEl("button", {
             cls: "dida-calendar-task-chip",
             attr: { "aria-haspopup": "dialog" }
         });
@@ -3738,38 +3739,7 @@ export class TaskView extends ItemView {
             event.stopPropagation();
             openInDialog();
         };
-        if (this.calendarMode === "month" && task.didaId) {
-            const id = task.didaId;
-            chip.oncontextmenu = async event => {
-                event.preventDefault();
-                event.stopPropagation();
-                const position = { x: event.clientX, y: event.clientY };
-                const files = await this.plugin.findFilesWithDidaId(id);
-                if (!files.length || !chip.isConnected) return;
-                const menu = new Menu().setUseNativeMenu(false);
-                for (const file of files) menu.addItem(item => item
-                    .setTitle(files.length === 1 ? this.t("taskActions.openNote") : file.path)
-                    .setIcon("file-text").onClick(() => void this.plugin.openFileAndLocateDidaId(file, id)));
-                menu.showAtPosition(position, chip.ownerDocument);
-            };
-        } else {
-            this.addCalendarNoteButton(row, task);
-        }
-        return row;
-    }
-
-    private addCalendarNoteButton(host: HTMLElement, task: DidaTask) {
-        if (!task.didaId) return;
-        const id = task.didaId;
-        void this.plugin.findFilesWithDidaId(id).then(files => {
-            if (!files.length || !host.isConnected) return;
-            const button = host.createEl("button", { cls: "clickable-icon dida-calendar-note", attr: { "aria-label": this.t("taskActions.openNote") } });
-            setIconElement(button, "file-text");
-            button.onclick = event => {
-                event.stopPropagation();
-                void this.plugin.jumpToDidaIdInFile(id, button);
-            };
-        }).catch(console.warn);
+        return chip;
     }
 
     isAllDayTask(task: any): boolean {
@@ -3873,7 +3843,6 @@ export class TaskView extends ItemView {
                 this.editDaySchedule(task, schedule);
             };
 
-            this.addCalendarNoteButton(item, task);
             const deleteBtn = item.createEl("button", { cls: "dida-task-delete" });
             setIconElement(deleteBtn, "x");
             deleteBtn.onclick = async (e) => {
@@ -4304,7 +4273,6 @@ export class TaskView extends ItemView {
         this.renderTimeBlockChildToggle(block, task, dayTasks);
         if (task.status === 2) titleDiv.addClass("dida-task-completed");
 
-        this.addCalendarNoteButton(block, task);
         const deleteBtn = block.createEl("button", { cls: "dida-task-delete" });
         setIconElement(deleteBtn, "x");
         deleteBtn.onclick = async (e) => {
@@ -4623,7 +4591,9 @@ export class TaskView extends ItemView {
                 if (liveIndex !== -1) await this.updateTaskSchedule(liveIndex, date, isAllDay, endDate, repeatFlag);
             }, dateChip, this.plugin, index, { popupClass: "dida-sidebar-date-popup" }).open();
         };
-        renderTaskDetailReferences(footer, this.plugin, currentTask);
+        renderTaskDetailReferences(footer, this.plugin, currentTask, () => {
+            if (taskItem.closest(".dida-calendar-panel")) this.closeCalendarPanel();
+        });
     }
 
     async updateTaskSchedule(index: number, date: Date | null, isAllDay: boolean, endDate?: Date, repeatFlag?: string | null) {

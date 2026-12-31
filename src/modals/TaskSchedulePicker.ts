@@ -64,7 +64,7 @@ export class ScopedPopup {
         try {
             render(this.container);
             this.position();
-            if (this.extraClass === "dida-linked-date-popup") {
+            if (this.extraClass.split(" ").includes("dida-task-date-popup")) {
                 this.resizeObserver = new ResizeObserver(() => this.position());
                 this.resizeObserver.observe(this.container);
             }
@@ -104,15 +104,23 @@ export class ScopedPopup {
     private getScopeRect(): DOMRect {
         const explicit = this.scopeElement;
         const inferred = this.triggerElement?.closest(".workspace-leaf-content, .dida-timeline-custom-window, .modal") as HTMLElement | null;
-        return (explicit || inferred)?.getBoundingClientRect() || new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+        const bounds = (explicit || inferred)?.getBoundingClientRect();
+        if (!bounds) return new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+        const left = Math.max(0, bounds.left);
+        const top = Math.max(0, bounds.top);
+        const right = Math.min(window.innerWidth, bounds.right);
+        const bottom = Math.min(window.innerHeight, bounds.bottom);
+        return right > left && bottom > top
+            ? new DOMRect(left, top, right - left, bottom - top)
+            : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
     }
 
     position(): void {
         if (!this.container) return;
         const scope = this.getScopeRect();
         this.container.setCssStyles({
-            maxWidth: `${Math.max(240, scope.width - 16)}px`,
-            maxHeight: `${Math.max(240, scope.height - 16)}px`
+            maxWidth: `${Math.max(0, scope.width - 16)}px`,
+            maxHeight: `${Math.max(0, scope.height - 16)}px`
         });
         if (this.overlay) {
             this.overlay.setCssStyles({

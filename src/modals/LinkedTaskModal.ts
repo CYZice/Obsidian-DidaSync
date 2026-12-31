@@ -12,6 +12,7 @@ export class LinkedTaskModal extends Modal {
     private menu = new TaskDetailMenu();
     private resize?: ResizeObserver;
     private picker?: DatePickerModal;
+    private flushText?: () => Promise<boolean>;
 
     constructor(private plugin: DidaSyncPlugin, private task: DidaTask, private anchor?: DOMRect, private field?: LinkedField) {
         super(plugin.app);
@@ -40,8 +41,8 @@ export class LinkedTaskModal extends Modal {
                 });
                 setIcon(note, "file-text");
                 note.onclick = () => {
-                    this.close();
-                    void plugin.jumpToDidaIdInFile(id);
+                    void plugin.jumpToDidaIdInFile(id, note, () => this.close())
+                        .catch(error => new Notice(String(error)));
                 };
             }).catch(console.warn);
         }
@@ -51,9 +52,48 @@ export class LinkedTaskModal extends Modal {
         });
         setIcon(sidebar, "panel-right-open");
         const body = task.kind === "CHECKLIST" ? "desc" : "content";
-        const originalDescription = task[body] || "";
-        const description = detailField(contentEl.createDiv("dida-task-detail-content"), originalDescription,
+        const description = detailField(contentEl.createDiv("dida-task-detail-content"), task[body] || "",
             plugin.t("linkedTask.description"));
+        let savedTitle = task.title;
+        let savedDescription = task[body] || "";
+        let pending = Promise.resolve(true);
+        const save = (patch: Partial<DidaTask> = {}, projectId?: string) => {
+            const nextTitle = title.value.trim();
+            const nextDescription = description.value;
+            const result = pending.then(async () => {
+                const destination = projectId === (task.projectId || "inbox") ? undefined : projectId;
+                if (nextTitle && nextTitle !== savedTitle) patch.title = nextTitle;
+                if (nextDescription !== savedDescription) {
+                    patch[body] = nextDescription;
+                    if (task.items?.length) patch.content = patch.desc = nextDescription;
+                }
+                if (!Object.keys(patch).length && !destination) return true;
+                try {
+                    await plugin.saveLinkedTask(task, patch, destination);
+                    if (patch.title !== undefined) savedTitle = patch.title;
+                    if (patch[body] !== undefined) savedDescription = nextDescription;
+                    return true;
+                } catch (error) {
+                    new Notice(error instanceof Error ? error.message : plugin.t("notice.syncFailed"));
+                    return false;
+                }
+            });
+            pending = result;
+            return result;
+        };
+        this.flushText = async () => {
+            const saved = await save();
+            if (!title.value.trim()) title.value = savedTitle;
+            return saved;
+        };
+        for (const input of [title, description]) {
+            input.addEventListener("blur", () => { void this.flushText?.(); });
+            input.addEventListener("keydown", event => {
+                if (event.key !== "Enter" || event.isComposing || (input === description && !event.ctrlKey && !event.metaKey)) return;
+                event.preventDefault();
+                input.blur();
+            });
+        }
         const fields = contentEl.createDiv("dida-task-detail-footer");
         const project = fields.createEl("button", { cls: "dida-task-detail-project dida-clickable-project" });
         project.title = plugin.t("taskView.switchProject");
@@ -62,25 +102,26 @@ export class LinkedTaskModal extends Modal {
         const priority = fields.createEl("button", { cls: "dida-task-detail-priority-btn" });
         setIcon(priority, "flag");
         const date = fields.createEl("button", { cls: "dida-task-detail-date dida-clickable-date" });
-        let schedule: TaskScheduleInput | undefined;
         renderDetailDate(plugin, date, task, task.status);
-        date.onclick = () => {
-            this.picker = new DatePickerModal(this.app, null, (start, isAllDay, end, repeatFlag) => {
-                schedule = {
+        date.onclick = async () => {
+            await pending;
+            if (!date.isConnected) return;
+            this.picker = new DatePickerModal(this.app, null, async (start, isAllDay, end, repeatFlag): Promise<void | false> => {
+                const schedule: TaskScheduleInput = {
                     startDate: start ? plugin.formatDidaDateTime(start) : null,
                     dueDate: start ? plugin.formatDidaDateTime(end || start) : null,
                     isAllDay, repeatFlag: repeatFlag || ""
                 };
-                renderDetailDate(plugin, date, schedule, task.status);
+                const saved = await save(schedule);
+                renderDetailDate(plugin, date, task, task.status);
+                if (!saved) return false;
             }, date, plugin, null, {
-                initialSchedule: schedule || task,
+                initialSchedule: task,
                 scopeElement: this.containerEl,
-                popupClass: "dida-linked-date-popup",
                 withOverlay: false
             });
             this.picker.open();
         };
-        let rank = task.priority || 0;
         const levels = [
             [5, "taskView.priorityMenuHigh", "dida-priority-high"],
             [3, "taskView.priorityMenuMedium", "dida-priority-medium"],
@@ -88,6 +129,7 @@ export class LinkedTaskModal extends Modal {
             [0, "taskView.priorityNone", ""]
         ] as const;
         const showPriority = () => {
+            const rank = task.priority || 0;
             for (const [value, key, cls] of levels) {
                 if (cls) priority.toggleClass(cls, value === rank);
                 if (value === rank) priority.setAttribute("aria-label", plugin.t(key));
@@ -96,8 +138,11 @@ export class LinkedTaskModal extends Modal {
         showPriority();
         priority.onclick = () => this.menu.toggle(priority, menu => {
             for (const [value, key] of levels) {
-                menu.addItem(item => item.setTitle(plugin.t(key)).setChecked(value === rank)
-                    .onClick(() => { rank = value; showPriority(); }));
+                menu.addItem(item => item.setTitle(plugin.t(key)).setChecked(value === (task.priority || 0))
+                    .onClick(async () => {
+                        await save({ priority: value });
+                        showPriority();
+                    }));
             }
         });
         const original = task.projectId || "inbox";
@@ -105,16 +150,17 @@ export class LinkedTaskModal extends Modal {
         for (const entry of plugin.getAvailableProjectConfigs()) {
             if (!entry.isArchived && !entry.isLocalOnly && entry.id) options.set(entry.id, entry.name);
         }
-        let selected = original;
-        const showProject = () => name.setText(plugin.getProjectDisplayName(options.get(selected)!));
+        const showProject = () => name.setText(plugin.getProjectDisplayName(options.get(task.projectId || "inbox") || task.projectName));
         showProject();
         project.onclick = () => this.menu.toggle(project, menu => {
             for (const [id, label] of options) {
-                menu.addItem(item => item.setTitle(plugin.getProjectDisplayName(label)).setChecked(selected === id)
-                    .onClick(() => { selected = id; showProject(); }));
+                menu.addItem(item => item.setTitle(plugin.getProjectDisplayName(label)).setChecked((task.projectId || "inbox") === id)
+                    .onClick(async () => {
+                        await save({}, id);
+                        showProject();
+                    }));
             }
         });
-        const save = fields.createEl("button", { cls: "mod-cta", text: plugin.t("common.save") });
         const anchor = this.anchor;
         if (anchor) {
             const modal = this.modalEl;
@@ -128,33 +174,12 @@ export class LinkedTaskModal extends Modal {
             modal.addClass("is-anchored");
             this.resize.observe(modal);
         }
-        const finish = async (showSidebar: boolean) => {
-            if (!title.value.trim()) {
-                title.focus();
-                new Notice(plugin.t("notice.taskTitleEmpty"));
-                return;
-            }
-            save.disabled = sidebar.disabled = true;
-            try {
-                const patch: Partial<DidaTask> = { ...schedule };
-                if (title.value.trim() !== task.title) patch.title = title.value.trim();
-                if (rank !== (task.priority || 0)) patch.priority = rank;
-                if (description.value !== originalDescription) {
-                    patch[body] = description.value;
-                    if (task.items?.length) patch.content = patch.desc = description.value;
-                }
-                if (Object.keys(patch).length || selected !== original) {
-                    await plugin.saveLinkedTask(task, patch, selected !== original ? selected : undefined);
-                }
+        sidebar.onclick = async () => {
+            if (await this.flushText?.() && sidebar.isConnected) {
                 this.close();
-                if (showSidebar) plugin.openTaskDetails(task.didaId, undefined, "sidebar");
-            } catch (error) {
-                save.disabled = sidebar.disabled = false;
-                new Notice(error instanceof Error ? error.message : plugin.t("notice.syncFailed"));
+                plugin.openTaskDetails(task.didaId, undefined, "sidebar");
             }
         };
-        save.onclick = () => finish(false);
-        sidebar.onclick = () => finish(true);
         const field = this.field;
         if (field) {
             // Anchor the picker after the first resize has positioned the dialog.
@@ -165,6 +190,8 @@ export class LinkedTaskModal extends Modal {
     }
 
     onClose() {
+        void this.flushText?.();
+        this.flushText = undefined;
         this.resize?.disconnect();
         this.menu.close();
         this.picker?.close();

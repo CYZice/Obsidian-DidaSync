@@ -7,7 +7,7 @@ import { DatePickerModalInitialSchedule, hasExplicitSchedule, resolveDatePickerI
 export class DatePickerModal {
     app: App;
     currentDate: string | Date | null;
-    onDateSelect: (date: Date | null, isAllDay: boolean, endDate?: Date, repeatFlag?: string | null) => void | Promise<void>;
+    onDateSelect: (date: Date | null, isAllDay: boolean, endDate?: Date, repeatFlag?: string | null) => void | false | Promise<void | false>;
     triggerElement: HTMLElement | null;
     plugin: DidaSyncPlugin | null;
     taskIndex: number | null;
@@ -18,7 +18,7 @@ export class DatePickerModal {
     constructor(
         app: App,
         currentDate: string | Date | null,
-        onDateSelect: (date: Date | null, isAllDay: boolean, endDate?: Date, repeatFlag?: string | null) => void | Promise<void>,
+        onDateSelect: DatePickerModal["onDateSelect"],
         triggerElement: HTMLElement | null,
         plugin: DidaSyncPlugin | null = null,
         taskIndex: number | null = null,
@@ -32,7 +32,8 @@ export class DatePickerModal {
         this.taskIndex = taskIndex;
         this.dateOnly = options.dateOnly === true;
         this.initialSchedule = options.initialSchedule || null;
-        this.popup = new ScopedPopup(triggerElement, options.scopeElement || null, options.popupClass || "", options.withOverlay !== false, options.parentBackdrop);
+        const popupClass = [options.popupClass, !this.dateOnly && "dida-task-date-popup"].filter(Boolean).join(" ");
+        this.popup = new ScopedPopup(triggerElement, options.scopeElement || null, popupClass, options.withOverlay !== false, options.parentBackdrop);
     }
 
     open(): void {
@@ -57,14 +58,14 @@ export class DatePickerModal {
                 repeatFlag: pickerSchedule?.repeatFlag || null,
                 isScheduled: hasTaskSchedule || !!fallbackCurrentSchedule,
                 dateOnly: this.dateOnly,
-                compact: container.hasClass("dida-linked-date-popup")
+                compact: !this.dateOnly
             });
             picker.render(container);
             picker.renderActions(container, {
                 primaryLabel: this.plugin ? this.plugin.t("common.confirm") : translateDefault("common.confirm"),
                 onCancel: () => this.close(),
                 onSubmit: async value => {
-                    await this.onDateSelect(value.startDate, value.isAllDay, value.dueDate || undefined, value.repeatFlag);
+                    if (await this.onDateSelect(value.startDate, value.isAllDay, value.dueDate || undefined, value.repeatFlag) === false) return false;
                     this.close();
                 }
             });

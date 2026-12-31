@@ -3336,24 +3336,25 @@ export default class DidaSyncPlugin extends Plugin {
     async findFilesWithDidaId(didaId: string): Promise<TFile[]> {
         return this.nativeTaskSyncManager.links.find(new Set([didaId]));
     }
-    async jumpToDidaIdInFile(didaId: string, button: HTMLElement | null = null) {
+    async jumpToDidaIdInFile(didaId: string, button: HTMLElement | null = null, onOpen?: () => void) {
         const files = await this.findFilesWithDidaId(didaId);
+        if (button && !button.isConnected) return;
         if (!files.length) {
             new Notice(this.t("taskActions.noLinkedNote"));
         } else if (files.length === 1) {
-            await this.openFileAndLocateDidaId(files[0], didaId);
-        } else if (button?.isConnected) {
+            await this.openFileAndLocateDidaId(files[0], didaId, onOpen);
+        } else if (button) {
             const rect = button.getBoundingClientRect();
-            const menu = new Menu();
+            const menu = new Menu().setUseNativeMenu(false);
             for (const file of files) menu.addItem(item => item.setTitle(file.path).setIcon("file-text")
-                .onClick(() => void this.openFileAndLocateDidaId(file, didaId)));
-            menu.showAtPosition({ x: rect.left, y: rect.bottom });
+                .onClick(() => void this.openFileAndLocateDidaId(file, didaId, onOpen)));
+            menu.showAtPosition({ x: rect.left, y: rect.bottom }, button.ownerDocument);
         } else {
             this.showFileSelectionModal(files, didaId);
         }
     }
 
-    async openFileAndLocateDidaId(file: TFile, didaId: string) {
+    async openFileAndLocateDidaId(file: TFile, didaId: string, onOpen?: () => void) {
         const type = file.extension === "canvas" ? "canvas" : "markdown";
         try {
             let leaf = this.app.workspace.getLeavesOfType(type).find(item => item.view.getState().file === file.path);
@@ -3362,7 +3363,8 @@ export default class DidaSyncPlugin extends Plugin {
                 leaf = this.app.workspace.getLeaf("tab");
                 await leaf.openFile(file);
             }
-            this.app.workspace.setActiveLeaf(leaf);
+            onOpen?.();
+            this.app.workspace.setActiveLeaf(leaf, { focus: true });
             if (!(leaf.view instanceof MarkdownView)) return;
 
             const view = leaf.view;
@@ -3407,13 +3409,17 @@ export default class DidaSyncPlugin extends Plugin {
         modal.open();
     }
 
-    async showTaskReferences(id: string, anchor: HTMLElement) {
+    async showTaskReferences(id: string, anchor: HTMLElement, onOpen?: () => void) {
         const files = await this.findFilesWithDidaId(id);
-        if (!anchor.isConnected || !files.length) return;
-        const menu = new Menu();
+        if (!anchor.isConnected) return;
+        if (!files.length) {
+            new Notice(this.t("taskActions.noLinkedNote"));
+            return;
+        }
+        const menu = new Menu().setUseNativeMenu(false);
         for (const file of files) {
             menu.addItem(item => item.setTitle(file.path).setIcon("file-text")
-                .onClick(() => { void this.openFileAndLocateDidaId(file, id); }));
+                .onClick(() => { void this.openFileAndLocateDidaId(file, id, onOpen); }));
             menu.addItem(item => item.setTitle(this.t("taskActions.unlinkFile", { name: file.basename })).setIcon("unlink")
                 .onClick(() => {
                     if (!confirm(this.t("taskActions.confirmUnlink", { name: file.basename }))) return;
@@ -3421,7 +3427,7 @@ export default class DidaSyncPlugin extends Plugin {
                 }));
         }
         const rect = anchor.getBoundingClientRect();
-        menu.showAtPosition({ x: rect.left, y: rect.bottom });
+        menu.showAtPosition({ x: rect.left, y: rect.bottom }, anchor.ownerDocument);
     }
 
     private async unlinkTaskReference(id: string, file: TFile) {
