@@ -1,23 +1,23 @@
 import { renderLinkedTasks } from "./LinkedTaskDisplay";
 import { Prec, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
-import { editorInfoField, MarkdownPostProcessorContext, setIcon, TFile } from "obsidian";
+import { Notice, editorInfoField, MarkdownPostProcessorContext, setIcon, TFile } from "obsidian";
 import type DidaSyncPlugin from "../main";
 import { TaskNoteSyncModal } from "../modals/TaskNoteSyncModal";
 import { collectBlockRows, generatedMarker, parseDidaSyncBlocks, quoteManagedLine, taskLinkId } from "../taskNoteBlock";
 
 class BlockActions extends WidgetType {
-    constructor(private plugin: DidaSyncPlugin, private file: TFile, private line: number) {
+    constructor(private plugin: DidaSyncPlugin, private file: TFile, private line: number, private progress: string) {
         super();
     }
 
     eq(other: BlockActions) {
-        return this.file === other.file && this.line === other.line;
+        return this.file === other.file && this.line === other.line && this.progress === other.progress;
     }
 
     toDOM() {
         const actions = createSpan({ cls: "dida-todo-actions" });
-        const button = (icon: string, label: string, run: () => void) => {
+        const button = (icon: string, label: string, run: (trigger: HTMLElement) => void) => {
             const el = actions.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label, type: "button" } });
             setIcon(el, icon);
             el.onmousedown = event => {
@@ -26,9 +26,15 @@ class BlockActions extends WidgetType {
             };
             el.onclick = event => {
                 event.stopPropagation();
-                run();
+                run(el);
             };
         };
+        if (this.progress) actions.createSpan({ cls: "dida-todo-progress", text: this.progress,
+            attr: { title: this.plugin.t("taskActions.progress") } });
+        actions.dataset.progress = this.progress;
+        button("plus", this.plugin.t("modal.addTask.title"), trigger =>
+            void this.plugin.taskNoteSyncManager.quickCreate(this.file, this.line, trigger)
+                .catch(error => new Notice(String(error))));
         button("refresh-cw", this.plugin.t("taskNote.refresh"), () =>
             void this.plugin.taskNoteSyncManager.syncDidaBlocksInFile(this.file, this.line));
         button("settings", this.plugin.t("taskNote.edit"), () =>
@@ -37,8 +43,14 @@ class BlockActions extends WidgetType {
     }
 }
 
+function blockProgress(lines: string[], block: ReturnType<typeof parseDidaSyncBlocks>[number]) {
+    const rows = lines.slice(block.insertIndex, block.endIndex).filter(row =>
+        /^\s*(?:>\s*)?- \[[ xX]\] /.test(row) && !/^\s*(?:>\s*)?- \[ \] (No pending tasks|无待办任务)\s*$/.test(row));
+    return rows.length ? rows.filter(row => /^\s*(?:>\s*)?- \[[xX]\] /.test(row)).length + "/" + rows.length : "";
+}
+
 export function addTodoPreviewActions(plugin: DidaSyncPlugin, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
-    renderLinkedTasks(el, plugin);
+    renderLinkedTasks(el, plugin, ctx);
     const title = el.querySelector(".callout-title");
     if (!title || title.querySelector(".dida-todo-actions")) return;
     const info = ctx.getSectionInfo(el);
@@ -48,7 +60,7 @@ export function addTodoPreviewActions(plugin: DidaSyncPlugin, el: HTMLElement, c
     const block = parseDidaSyncBlocks(lines, plugin.settings.taskNoteSyncTargetBlockHeader)
         .find(item => item.lineIndex === info.lineStart && item.isCallout);
     if (block) {
-        title.appendChild(new BlockActions(plugin, file, block.lineIndex).toDOM());
+        title.appendChild(new BlockActions(plugin, file, block.lineIndex, blockProgress(lines, block)).toDOM());
     }
 }
 
@@ -65,10 +77,11 @@ function decorations(view: EditorView, plugin: DidaSyncPlugin, blocks: Headers) 
     const file = view.state.field(editorInfoField, false)?.file;
     if (!file) return builder.finish();
     const doc = view.state.doc;
+    const lines = doc.toString().split("\n");
     for (const block of blocks) {
         const pos = doc.line(block.lineIndex + 1).to;
         builder.add(pos, pos, Decoration.widget({
-            widget: new BlockActions(plugin, file, block.lineIndex), side: 1
+            widget: new BlockActions(plugin, file, block.lineIndex, blockProgress(lines, block)), side: 1
         }));
     }
     return builder.finish();
@@ -81,15 +94,17 @@ function addLiveActions(view: EditorView, plugin: DidaSyncPlugin, blocks: Header
     const titles = view.contentDOM.querySelectorAll<HTMLElement>(".cm-callout .callout-title");
     if (!titles.length) return;
     const doc = view.state.doc;
+    const lines = doc.toString().split("\n");
     titles.forEach(title => {
         const line = doc.lineAt(view.posAtDOM(title.closest(".cm-callout")!)).number - 1;
         const existing = title.querySelector<HTMLElement>(".dida-todo-actions");
-        const managed = blocks.some(b => b.lineIndex === line && b.isCallout);
+        const managed = blocks.find(b => b.lineIndex === line && b.isCallout);
+        const progress = managed ? blockProgress(lines, managed) : "";
         renderLinkedTasks(title.parentElement!, plugin);
-        if (managed && existing?.dataset.line === String(line)) return;
+        if (managed && existing?.dataset.line === String(line) && existing.dataset.progress === progress) return;
         existing?.remove();
         if (!managed) return;
-        const actions = new BlockActions(plugin, file, line).toDOM();
+        const actions = new BlockActions(plugin, file, line, progress).toDOM();
         actions.dataset.line = String(line);
         title.appendChild(actions);
     });

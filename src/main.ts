@@ -2121,7 +2121,8 @@ export default class DidaSyncPlugin extends Plugin {
             if (this._cachedTaskLeaf && !leaves.includes(this._cachedTaskLeaf)) this._cachedTaskLeaf = null;
         }));
 
-        this.registerEvent(this.app.vault.on("rename", (file) => {
+        this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+            this.taskNoteSyncManager.movePendingBlockTargets(oldPath, file.path);
             if (!(file instanceof TFile) || file.extension !== "md" || !this.settings.enableDidaNoteSync) return;
             void this.noteSyncManager.shouldSyncRename(file).then(shouldSync => {
                 if (shouldSync) this.scheduleNoteSyncAfterRename();
@@ -2465,10 +2466,14 @@ export default class DidaSyncPlugin extends Plugin {
 
     async showAddTaskToProjectModal(projectName?: string, projectId?: string, target?: HTMLElement) {
         if (this.isPluginActivated) {
+            const file = this.app.workspace.getActiveFile();
+            const noteDate = !projectId && file?.extension === "md"
+                ? await this.taskNoteSyncManager.resolveTargetDate(file) : null;
+            const defaultDate = noteDate ? new Date(noteDate + "T00:00:00") : new Date();
             await this.openTaskViewWithCache();
             const view = this.getTaskViewSafely();
             if (view) {
-                view.showAddTaskModal(projectName || INBOX_PROJECT_NAME, projectId || "inbox", target || null);
+                view.showAddTaskModal(projectName || INBOX_PROJECT_NAME, projectId || "inbox", target || null, defaultDate);
                 return;
             }
             const projects = this.getAvailableProjectConfigs().map(entry => ({ id: entry.id, name: entry.name }));
@@ -2478,7 +2483,7 @@ export default class DidaSyncPlugin extends Plugin {
                 plugin: this,
                 projects,
                 defaultProjectId: projectId || "inbox",
-                defaultDate: new Date(),
+                defaultDate,
                 triggerElement: target || null
             }).open();
         } else {
@@ -2486,10 +2491,18 @@ export default class DidaSyncPlugin extends Plugin {
         }
     }
 
+    openContextTaskComposer(
+        onSubmit: ConstructorParameters<typeof AddTaskModal>[1],
+        options: Omit<ConstructorParameters<typeof AddTaskModal>[2], "plugin">
+    ) {
+        new AddTaskModal(this.app, onSubmit, { ...options, plugin: this }).open();
+    }
+
     // Task Management
-    async addTask(title: string, projectName: string = INBOX_PROJECT_NAME, projectId: string = "inbox", shouldSync: boolean = true, dueDate: string | null = null, schedule?: TaskScheduleInput): Promise<DidaTask> {
+    async addTask(title: string, projectName: string = INBOX_PROJECT_NAME, projectId: string = "inbox", shouldSync: boolean = true, dueDate: string | null = null, schedule?: TaskScheduleInput, pendingTodoBlock?: DidaTask["pendingTodoBlock"]): Promise<DidaTask> {
         const newTask: DidaTask = {
-            id: Date.now().toString(),
+            id: pendingTodoBlock ? window.crypto.randomUUID() : Date.now().toString(),
+            ...(pendingTodoBlock ? { pendingTodoBlock } : {}),
             title: title,
             content: "",
             completed: false,

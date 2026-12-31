@@ -389,6 +389,11 @@ export class TaskSyncService {
                 await this.plugin.saveSettings();
             }
         }
+        if (this.plugin.taskNoteSyncManager) {
+            for (const task of this.plugin.settings.tasks) {
+                if (task.pendingTodoBlock && task.didaId) await this.plugin.taskNoteSyncManager.finishTaskBlockLink(task);
+            }
+        }
         return { uploaded, failed, failures };
     }
 
@@ -1045,7 +1050,18 @@ export class TaskSyncService {
         } catch (e) { }
     }
 
-    async createTaskInDidaList(task: DidaTask, trackPending: boolean = true, clearOnSuccess: boolean = true) {
+    private creatingTasks = new Map<string, Promise<any>>();
+
+    createTaskInDidaList(task: DidaTask, trackPending = true, clearOnSuccess = true) {
+        const existing = this.creatingTasks.get(task.id);
+        if (existing) return existing;
+        const creating = this.sendTaskCreate(task, trackPending, clearOnSuccess)
+            .finally(() => this.creatingTasks.delete(task.id));
+        this.creatingTasks.set(task.id, creating);
+        return creating;
+    }
+
+    private async sendTaskCreate(task: DidaTask, trackPending: boolean, clearOnSuccess: boolean) {
         if (trackPending) await this.queueOperation(task, "upsert");
         let content = task.content || "";
         let desc = task.desc || "";
@@ -1078,6 +1094,7 @@ export class TaskSyncService {
             } as any);
             if (res.ok) {
                 const data = await res.json();
+                if (typeof data?.id !== "string" || !data.id) throw new Error(this.plugin.t("error.taskNotFound"));
                 task.didaId = data.id;
                 task.updatedAt = new Date().toISOString();
                 task.etag = data.etag || null;
@@ -1108,6 +1125,7 @@ export class TaskSyncService {
                 task.priority = data.priority || 0;
                 await this.plugin.saveSettings();
                 if (clearOnSuccess) await this.clearOperation(task);
+                await this.plugin.taskNoteSyncManager?.finishTaskBlockLink(task);
                 return data;
             }
             const errorText = await res.text();

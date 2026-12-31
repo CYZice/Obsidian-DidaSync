@@ -16,11 +16,16 @@ export type MessageParams = Record<string, string | number | null | undefined>;
 
 const en = {
     "taskActions.updated": "Task updated",
+    "taskActions.createdWithoutLink": "Task saved. It will be linked to this block when synchronization succeeds.",
     "taskActions.undo": "Undo",
     "taskActions.retry": "Retry",
     "taskActions.saveFailed": "Could not save “{title}”.",
     "taskActions.deleteLinked": "This also deletes the task from Dida. References in {count} linked files will no longer open the task.",
     "taskActions.deleteTask": "Delete task",
+    "taskActions.noteRange": "Follow note date",
+    "taskActions.missingNoteDate": "This note has no recognizable date.",
+    "taskActions.progress": "Completed tasks / total",
+    "taskActions.createdOutsideBlock": "Task created. The block changed, so its reference was not inserted.",
     // ---------------------------------------------------------------- commands
     "cmd.openTaskView": "Open DidaSync",
     "cmd.openTaskViewMain": "Open task view in main workspace",
@@ -957,11 +962,16 @@ export type MessageKey = keyof typeof en;
 
 const zh: Record<MessageKey, string> = {
     "taskActions.updated": "任务已更新",
+    "taskActions.createdWithoutLink": "任务已保存，同步成功后会自动回填到这个待办块。",
     "taskActions.undo": "撤销",
     "taskActions.retry": "重试",
     "taskActions.saveFailed": "「{title}」保存失败。",
     "taskActions.deleteLinked": "这会同时删除滴答上的任务。{count} 个关联文件里的引用将无法再打开该任务。",
     "taskActions.deleteTask": "删除任务",
+    "taskActions.noteRange": "跟随笔记日期",
+    "taskActions.missingNoteDate": "这篇笔记没有可识别的日期。",
+    "taskActions.progress": "已完成／总任务数",
+    "taskActions.createdOutsideBlock": "任务已创建。待办块已变动，未插入引用。",
     "cmd.openTaskView": "打开滴答清单",
     "cmd.openTaskViewMain": "在主工作区打开任务视图",
     "cmd.syncTasks": "手动双向同步",

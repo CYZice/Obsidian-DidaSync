@@ -6,6 +6,8 @@ export const DIDASYNC_BLOCK_END_MARKER = "<!-- didasync:end -->";
 export interface DidaSyncBlockConfig {
     range: string;
     projects: string[];
+    excludedIds?: string[];
+    blockId?: string;
     includeCompleted?: boolean;
     tags?: string[];
     titleContains?: string;
@@ -176,6 +178,8 @@ export function replaceDidaSyncBlockContent(
 
 export function serializeDidaSyncBlockConfig(config: DidaSyncBlockConfig): string {
     const payload: any = { range: (config.range || "").trim() };
+    if (config.blockId) payload.blockId = config.blockId;
+    if (config.excludedIds?.length) payload.excludedIds = config.excludedIds;
     const projects = Array.isArray(config.projects)
         ? config.projects.map((project) => project.trim()).filter(Boolean)
         : [];
@@ -267,7 +271,7 @@ export function parseDidaSyncBlockConfig(configText: string, weekStart: "monday"
     }
 
     const rangeText = typeof raw?.range === "string" ? raw.range.trim() : "";
-    const range = parseDidaSyncRange(rangeText, weekStart);
+    const range = rangeText === "note" ? { type: "day" as const, startDate: "", endDate: "" } : parseDidaSyncRange(rangeText, weekStart);
     if (!range) return invalidConfig("Invalid didasync range");
 
     if (raw.tags !== undefined && (!Array.isArray(raw.tags) || raw.tags.some((tag: unknown) => typeof tag !== "string" || !tag.trim()))) {
@@ -289,6 +293,8 @@ export function parseDidaSyncBlockConfig(configText: string, weekStart: "monday"
     return {
         config: {
             range: rangeText,
+            ...(typeof raw.blockId === "string" && raw.blockId ? { blockId: raw.blockId } : {}),
+            ...(Array.isArray(raw.excludedIds) ? { excludedIds: raw.excludedIds.filter((id: unknown) => typeof id === "string") } : {}),
             projects,
             ...(raw.tags?.length ? { tags: raw.tags.map((tag: string) => tag.trim()) } : {}),
             ...(raw.titleContains ? { titleContains: raw.titleContains } : {}),

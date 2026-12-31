@@ -75,7 +75,7 @@ For the full English walkthrough, see the [User Guide](./docs/USER_GUIDE_EN.md).
 
 ### Insert a to-do block
 
-Right-click in a Markdown note and choose **Insert to-do block**, or run the command from the command palette. For a daily note, select **Today**. With automatic sync enabled, opening the note refreshes the block at the configured sync interval. For a project, choose **All open tasks (any date)** and a list. Expand **Tags and keywords** to narrow the results. Use the gear on the block to edit the filter, or drag a task into the block to keep it there even when the filter changes.
+Right-click in a Markdown note and choose **Insert to-do block**, or run the command from the command palette. For a daily note, select **Follow note date**. Use **Today** for a rolling dashboard. The block header shows progress and lets you create a task with its date and list preselected when available. With automatic sync enabled, opening the note refreshes the block at the configured sync interval. For a project, choose **All open tasks (any date)** and a list. Expand **Tags and keywords** to narrow the results. Use the gear on the block to edit the filter, or drag a task into the block to keep it there even when the filter changes.
 
 For a separate daily, weekly, monthly, yearly, or custom summary, choose **DidaSync: Create summary note** from the command palette. Configure the destination folder and path patterns in **Settings → DidaSync → Sync**.
 

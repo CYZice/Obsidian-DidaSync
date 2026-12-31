@@ -28,7 +28,7 @@ export class TaskNoteSyncModal extends Modal {
     blockAnalysis: TaskNoteDidaBlockAnalysis | null = null;
     selectedBlockIndex = -1;
     blockHeader = "> [!didasync]";
-    blockRangeType: "day" | "custom" | "today" | "week" | "all" = "day";
+    blockRangeType: "day" | "custom" | "today" | "week" | "note" | "all" = "day";
     includeCompleted = true;
     hasNoteDate = false;
     blockBaseDate = "";
@@ -225,6 +225,7 @@ export class TaskNoteSyncModal extends Modal {
             .setName(this.plugin.t("taskNote.block.range.name"))
             .addDropdown((dropdown) => dropdown
                 .addOption("all", this.plugin.t("taskNote.allPending"))
+                .addOption("note", this.plugin.t("taskActions.noteRange"))
                 .addOption("today", this.plugin.t("taskNote.today"))
                 .addOption("week", this.plugin.t("taskNote.week"))
                 .addOption("day", this.plugin.t("taskNote.fixed"))
@@ -442,7 +443,7 @@ export class TaskNoteSyncModal extends Modal {
                 rangeParts[1]
             )
             : this.plugin.taskNoteSyncManager.createRange("day", this.blockBaseDate);
-        this.blockRangeType = rawRange === "all" || rawRange === "today" || rawRange === "week" ? rawRange : range.startDate === range.endDate ? "day" : "custom";
+        this.blockRangeType = rawRange === "all" || rawRange === "today" || rawRange === "week" || rawRange === "note" ? rawRange : range.startDate === range.endDate ? "day" : "custom";
         this.blockBaseDate = range.startDate;
         this.blockStartDate = range.startDate;
         this.blockEndDate = range.endDate;
@@ -458,10 +459,12 @@ export class TaskNoteSyncModal extends Modal {
             ? this.plugin.taskNoteSyncManager.createRange("custom", this.blockStartDate, this.blockEndDate)
             : this.plugin.taskNoteSyncManager.createRange("day", this.blockBaseDate);
         return {
+            blockId: this.blockAnalysis?.items[this.selectedBlockIndex]?.config.blockId,
+            excludedIds: this.blockAnalysis?.items[this.selectedBlockIndex]?.config.excludedIds,
             includeCompleted: this.blockRangeType !== "all" && this.includeCompleted,
             tags: [...this.blockTags],
             ...(this.legacyTitleRule ? { titleRegex: this.legacyTitleRule } : { titleContains: this.titleQuery.trim() }),
-            range: this.blockRangeType === "all" || this.blockRangeType === "today" || this.blockRangeType === "week" ? this.blockRangeType
+            range: this.blockRangeType === "all" || this.blockRangeType === "today" || this.blockRangeType === "week" || this.blockRangeType === "note" ? this.blockRangeType
                 : range.startDate === range.endDate ? range.startDate : `${range.startDate}~${range.endDate}`,
             projects: [...this.blockProjectKeys]
         };

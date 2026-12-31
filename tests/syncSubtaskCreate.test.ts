@@ -73,7 +73,16 @@ async function run() {
     };
 
     const manager = new SyncManager(withTestTranslator(plugin, "zh"));
-    await manager.createTaskInDidaList(task);
+    const linked: string[] = [];
+    plugin.taskNoteSyncManager = {
+        async finishTaskBlockLink(created: any) {
+            assert.ok(created.didaId, "projection must receive the remote ID");
+            linked.push(created.didaId);
+        }
+    };
+    await Promise.all([manager.createTaskInDidaList(task), manager.createTaskInDidaList(task)]);
+    assert.equal(calls.filter(call => call.url.endsWith("/open/v1/task")).length, 1, "foreground and queued creation share a request");
+    assert.deepEqual(linked, ["child-remote"]);
 
     assert.equal(calls[0].payload.parentId, "parent-remote");
     assert.equal(task.didaId, "child-remote");

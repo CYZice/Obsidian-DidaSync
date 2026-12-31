@@ -51,6 +51,7 @@ export interface DidaTask {
     hasLink?: boolean; // If linked to a markdown file
     linkPath?: string;
     remoteDeleted?: boolean;
+    pendingTodoBlock?: { path: string; blockId: string };
 
     // Placement sync UI state
     syncPlacementPending?: boolean;

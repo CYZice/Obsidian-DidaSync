@@ -7302,3 +7302,4 @@ button.dida-day-overflow.is-short {
 .dida-week-agenda .dida-calendar-cell-tasks { overflow: visible; }
 .dida-week-agenda .dida-week-agenda-label { display: inline; color: var(--text-muted); }
 .dida-date-group > summary { padding: 8px 4px; color: var(--text-muted); cursor: pointer; }
+.dida-todo-progress { font-size: var(--font-smallest); color: var(--text-muted); font-variant-numeric: tabular-nums; }

@@ -84,6 +84,46 @@ async function run() {
     };
     const manager = new TaskNoteSyncManager(app as any, plugin as any);
 
+    const delayed = new TFile("Delayed.md");
+    abstractFiles.set(delayed.path, delayed);
+    vaultData.set(delayed.path, [
+        "# Inserted after the task was queued",
+        "> [!todo] Other",
+        '> <!-- didasync:config {"range":"all"} -->',
+        "",
+        "> [!todo] Original",
+        '> <!-- didasync:config {"range":"all","blockId":"origin"} -->',
+        "> <!-- didasync:start -->",
+        "> <!-- didasync:generated remote123 -->",
+        "> - [ ] Delayed [🔗Dida](obsidian://dida-task?didaId=remote123)",
+        "> <!-- didasync:end -->",
+        ""
+    ].join("\n"));
+    const queued: any = { id: "local", title: "Delayed", status: 0, pendingTodoBlock: { path: "Previous.md", blockId: "origin" } };
+    const host = plugin as any;
+    host.saveSettings = async () => {};
+    host.settings.tasks.push(queued);
+    manager.movePendingBlockTargets("Previous.md", delayed.path);
+    await manager.finishTaskBlockLink(queued);
+    assert.equal(queued.pendingTodoBlock.path, delayed.path, "offline task retains the renamed destination");
+    // Recreate the manager as Obsidian would on restart.
+    const afterRestart = new TaskNoteSyncManager(app as any, host);
+    queued.didaId = "remote123";
+    const retry = { ...queued, pendingTodoBlock: { ...queued.pendingTodoBlock } };
+    await afterRestart.finishTaskBlockLink(queued);
+    const linked = vaultData.get(delayed.path)!;
+    assert.equal(queued.pendingTodoBlock, undefined);
+    assert.equal(linked.match(/didaId=remote123/g)?.length, 1);
+    assert.ok(linked.indexOf("didaId=remote123") > linked.indexOf("<!-- didasync:end -->"), "already-generated row becomes a pinned reference");
+    await afterRestart.finishTaskBlockLink(retry);
+    assert.equal(vaultData.get(delayed.path), linked, "retry after writing the file is idempotent");
+
+    const missing = { ...queued, pendingTodoBlock: { path: delayed.path, blockId: "removed" } };
+    await afterRestart.finishTaskBlockLink(missing);
+    assert.equal(missing.pendingTodoBlock, undefined);
+    assert.equal(vaultData.get(delayed.path), linked, "missing original block never falls back to another block");
+    host.settings.tasks.pop();
+
     const mobileFile = await manager.ensureMarkdownFile("Mobile/Nested.md", "# Mobile\n");
     assert.equal(mobileFile.path, "Mobile/Nested.md");
     assert.deepEqual(createdFolders, ["Mobile"]);
