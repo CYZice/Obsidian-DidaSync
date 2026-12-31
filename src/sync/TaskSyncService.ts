@@ -359,7 +359,7 @@ export class TaskSyncService {
                 continue;
             }
             try {
-                await this.remoteCommandExecutor.execute(operation, async () => {
+                const executed = await this.remoteCommandExecutor.execute(operation, async () => {
                     if (task && this.plugin.isNoteSyncTaskLike && this.plugin.isNoteSyncTaskLike(task)) return;
                     if (operation.type === "delete") {
                         if (operation.didaId) await this.deleteTaskInDidaList(operation.didaId, operation.projectId || "inbox", false);
@@ -371,9 +371,9 @@ export class TaskSyncService {
                         else await this.updateTaskInDidaList(task, false);
                     }
                 });
-                uploaded++;
+                if (executed) uploaded++;
             } catch (error: any) {
-                const reason = operation.lastError || this.plugin.t("sync.unknownUploadError");
+                const reason = operation.lastError || error?.message || this.plugin.t("sync.unknownUploadError");
                 failed.push(reason);
                 failures.push({
                     localTaskId: operation.localTaskId,
@@ -1385,24 +1385,26 @@ export class TaskSyncService {
         return newTask;
     }
 
-    async toggleTaskInDidaList(task: DidaTask, trackPending: boolean = true) {
-        if (task.didaId) {
-            if (trackPending) await this.queueOperation(task, task.status === 2 ? "complete" : "upsert");
-            try {
-                const projectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
-                if (task.status !== 2) {
-                    await this.updateTaskInDidaList(task);
-                } else {
-                    const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl(`/project/${projectId}/task/${task.didaId}/complete`), {
-                        method: "POST"
-                    } as any);
-                    if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
-                }
-                await this.clearOperation(task);
-            } catch (e) {
-                if (trackPending) await this.markOperationFailed(task, e);
-                throw e;
+    async toggleTaskInDidaList(task: DidaTask, trackPending = true, markFailure = trackPending) {
+        if (!task.didaId) return;
+        if (task.status !== 2) {
+            await this.updateTaskInDidaList(task, trackPending, true, true, undefined, markFailure);
+            return;
+        }
+        const operation = trackPending ? await this.queueOperation(task, "complete") : this.getPendingOperation(task);
+        try {
+            const projectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
+            if (this.getPendingOperation(task) !== operation) return;
+            const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl(`/project/${projectId}/task/${task.didaId}/complete`), {
+                method: "POST"
+            } as any);
+            if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
+            if (operation) await this.clearOperation(task, operation);
+        } catch (error) {
+            if (operation && markFailure && this.getPendingOperation(task) === operation) {
+                await this.outbox.markFailed(operation, error);
             }
+            throw error;
         }
     }
 

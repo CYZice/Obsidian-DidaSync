@@ -34,6 +34,8 @@ async function testQueuedEditSurvivesOlderSuccessfulUpdate() {
     let signalSaveStarted: () => void;
     const saveStarted = new Promise<void>(resolve => { signalSaveStarted = resolve; });
     const writes: number[] = [];
+    let send: () => Promise<{ ok: boolean; json: () => Promise<object>; status?: number; text?: () => Promise<string> }> =
+        async () => ({ ok: true, json: async () => ({}) });
     const plugin = withTestTranslator({
         settings: { tasks: [task], pendingSyncOperations: [] },
         getUserTimeZone: () => "UTC",
@@ -48,8 +50,8 @@ async function testQueuedEditSurvivesOlderSuccessfulUpdate() {
         apiClient: {
             buildApiUrl,
             async makeAuthenticatedRequest(_url: string, options: any) {
-                writes.push(JSON.parse(options.body).priority);
-                return { ok: true, json: async () => ({}) };
+                if (options.body) writes.push(JSON.parse(options.body).priority);
+                return send();
             }
         }
     });
@@ -68,6 +70,24 @@ async function testQueuedEditSurvivesOlderSuccessfulUpdate() {
     await manager.updateTaskInDidaList(task, false);
     assert.deepEqual(writes, [1, 5]);
     assert.deepEqual(plugin.settings.pendingSyncOperations, []);
+
+    // Simulate reopening while the older completion request is still in flight.
+    let failRequest: () => void;
+    let signalRequestStarted: () => void;
+    const requestStarted = new Promise<void>(resolve => { signalRequestStarted = resolve; });
+    send = () => new Promise(resolve => {
+        failRequest = () => resolve({ ok: false, status: 503, json: async () => ({}), text: async () => "unavailable" });
+        signalRequestStarted();
+    });
+    task.status = 2;
+    const completion = manager.toggleTaskInDidaList(task);
+    await requestStarted;
+    task.status = 0;
+    const reopen = await manager.queueOperation(task, "upsert");
+    failRequest();
+    await assert.rejects(completion);
+    assert.deepEqual(plugin.settings.pendingSyncOperations, [reopen]);
+    assert.equal(reopen.attempts, 0, "an older failure must not put the new edit into backoff");
 }
 
 async function run() {

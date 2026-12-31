@@ -2311,10 +2311,10 @@ export default class DidaSyncPlugin extends Plugin {
             await this.syncManager.queueOperation(task, task.status === 2 ? "complete" : "upsert");
             if (!this.settings.accessToken) return;
             try {
-                if (task.status === 2) await this.syncManager.toggleTaskInDidaList(task, false);
-                else await this.syncManager.updateTaskInDidaList(task, false);
+                if (task.status === 2) await this.syncManager.toggleTaskInDidaList(task, false, true);
+                else await this.syncManager.updateTaskInDidaList(task, false, true, true, undefined, true);
             } catch (e) {
-                await this.syncManager.markOperationFailed(task, e);
+                // The request already recorded failure on its own queue entry.
             }
         }
     }
