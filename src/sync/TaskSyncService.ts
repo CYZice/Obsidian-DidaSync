@@ -32,6 +32,7 @@ export class TaskSyncService {
     private remoteCommandExecutor: RemoteCommandExecutor;
     private projectionQueue: PersistentProjectionQueue;
     private remoteSnapshotLoader: TaskRemoteSnapshotLoader;
+    private taskWrites = new Map<string, Promise<void>>();
 
     constructor(plugin: DidaSyncPlugin) {
         this.plugin = plugin;
@@ -367,8 +368,8 @@ export class TaskSyncService {
                         if (task) await this.flushPlacementOperation(task, operation);
                     } else if (task) {
                         if (!task.didaId) await this.createTaskInDidaList(task, false);
-                        else if (operation.type === "complete") await this.toggleTaskInDidaList(task, false);
-                        else await this.updateTaskInDidaList(task, false);
+                        else if (operation.type === "complete") await this.toggleTaskInDidaList(task, false, false, operation);
+                        else await this.updateTaskInDidaList(task, false, true, true, undefined, false, operation);
                     }
                 });
                 if (executed) uploaded++;
@@ -1136,61 +1137,75 @@ export class TaskSyncService {
         }
     }
 
-    async updateTaskInDidaList(task: DidaTask, trackPending: boolean = true, clearOnSuccess: boolean = true, includeParent: boolean = true, isCurrent = () => true, markFailure = trackPending) {
+    private async serializeTaskWrite(id: string, write: () => Promise<void>) {
+        const previous = this.taskWrites.get(id);
+        const current = previous ? previous.catch(() => {}).then(write) : Promise.resolve().then(write);
+        this.taskWrites.set(id, current);
+        try {
+            await current;
+        } finally {
+            if (this.taskWrites.get(id) === current) this.taskWrites.delete(id);
+        }
+    }
+
+    async updateTaskInDidaList(task: DidaTask, trackPending: boolean = true, clearOnSuccess: boolean = true, includeParent: boolean = true, isCurrent = () => true, markFailure = trackPending, expected?: PendingSyncOperation) {
         if (task.didaId) {
-            const operation = trackPending ? await this.queueOperation(task, "upsert") : this.getPendingOperation(task);
+            const operation = trackPending ? await this.queueOperation(task, "upsert") : expected ?? this.getPendingOperation(task);
             const stillCurrent = () => isCurrent() && this.getPendingOperation(task) === operation;
-            let content = task.content || task.desc || "";
-            const remoteParentId = await this.resolveRemoteParentId(task);
-            // 滴答的更新接口要求 projectId 必须是非空字符串，收集箱任务也要带上
-            const remoteProjectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
-            if (!stillCurrent()) return;
-            const payload: any = {
-                id: task.didaId,
-                projectId: remoteProjectId,
-                title: task.title,
-                content,
-                desc: content
-            };
-            if (task.status !== 2) payload.status = task.status;
-            applyTaskScheduleToPayload(payload, task, this.getUserTimeZone());
-            if (task.priority !== undefined) payload.priority = task.priority;
-            if (includeParent && remoteParentId !== undefined) payload.parentId = this.encodeParentIdForTaskUpdate(remoteParentId);
-            if (task.items && Array.isArray(task.items)) payload.items = task.items;
-            if (task.reminders && Array.isArray(task.reminders)) payload.reminders = task.reminders;
-            if (typeof task.repeatFlag === "string") {
-                const rf = task.repeatFlag.trim();
-                payload.repeatFlag = rf === "" ? "" : rf;
-            }
-            if (task.status === 2) ensureTaskCompletedTime(task);
-            try {
-                const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl("/task/" + task.didaId), {
-                    method: "POST",
-                    body: JSON.stringify(payload)
-                } as any);
-                if (!res.ok) {
-                    const errorBody = await this.readResponseText(res);
-                    console.error("[DidaSync] update task failed", { taskId: task.didaId, status: res.status, body: errorBody, payload });
-                    throw new Error(this.plugin.t("error.updateTaskFailed", { status: res.status }) + this.formatErrorBody(errorBody));
-                }
-                const data = await this.readResponseJson(res, {});
+            await this.serializeTaskWrite(task.didaId, async () => {
                 if (!stillCurrent()) return;
-                const updatedSchedule = mergeRemoteTaskSchedule(task, data);
-                task.dueDate = updatedSchedule.dueDate;
-                task.startDate = updatedSchedule.startDate;
-                if (data.timeZone !== undefined) task.timeZone = data.timeZone;
-                if (data.modifiedTime !== undefined) task.modifiedTime = data.modifiedTime;
-                task.updatedAt = new Date().toISOString();
-                if (data.etag !== undefined) task.etag = data.etag;
-                if (data.priority !== undefined) task.priority = data.priority;
-                if (task.status === 2) await this.completeTaskInDida(task);
-                await this.plugin.saveSettings();
-                // The save above can yield to another edit, whose queue entry must survive.
-                if (clearOnSuccess && operation) await this.clearOperation(task, operation);
-            } catch (e) {
-                if (operation && markFailure && stillCurrent()) await this.outbox.markFailed(operation, e);
-                throw e;
-            }
+                try {
+                    let content = task.content || task.desc || "";
+                    const remoteParentId = await this.resolveRemoteParentId(task);
+                    // 滴答的更新接口要求 projectId 必须是非空字符串，收集箱任务也要带上
+                    const remoteProjectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
+                    if (!stillCurrent()) return;
+                    const payload: any = {
+                        id: task.didaId,
+                        projectId: remoteProjectId,
+                        title: task.title,
+                        content,
+                        desc: content
+                    };
+                    if (task.status !== 2) payload.status = task.status;
+                    applyTaskScheduleToPayload(payload, task, this.getUserTimeZone());
+                    if (task.priority !== undefined) payload.priority = task.priority;
+                    if (includeParent && remoteParentId !== undefined) payload.parentId = this.encodeParentIdForTaskUpdate(remoteParentId);
+                    if (task.items && Array.isArray(task.items)) payload.items = task.items;
+                    if (task.reminders && Array.isArray(task.reminders)) payload.reminders = task.reminders;
+                    if (typeof task.repeatFlag === "string") {
+                        const rf = task.repeatFlag.trim();
+                        payload.repeatFlag = rf === "" ? "" : rf;
+                    }
+                    if (task.status === 2) ensureTaskCompletedTime(task);
+                    const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl("/task/" + task.didaId), {
+                        method: "POST",
+                        body: JSON.stringify(payload)
+                    } as any);
+                    if (!res.ok) {
+                        const errorBody = await this.readResponseText(res);
+                        console.error("[DidaSync] update task failed", { taskId: task.didaId, status: res.status, body: errorBody, payload });
+                        throw new Error(this.plugin.t("error.updateTaskFailed", { status: res.status }) + this.formatErrorBody(errorBody));
+                    }
+                    const data = await this.readResponseJson(res, {});
+                    if (!stillCurrent()) return;
+                    const updatedSchedule = mergeRemoteTaskSchedule(task, data);
+                    task.dueDate = updatedSchedule.dueDate;
+                    task.startDate = updatedSchedule.startDate;
+                    if (data.timeZone !== undefined) task.timeZone = data.timeZone;
+                    if (data.modifiedTime !== undefined) task.modifiedTime = data.modifiedTime;
+                    task.updatedAt = new Date().toISOString();
+                    if (data.etag !== undefined) task.etag = data.etag;
+                    if (data.priority !== undefined) task.priority = data.priority;
+                    if (task.status === 2) await this.completeTaskInDida(task);
+                    await this.plugin.saveSettings();
+                    // The save above can yield to another edit, whose queue entry must survive.
+                    if (clearOnSuccess && operation) await this.clearOperation(task, operation);
+                } catch (e) {
+                    if (operation && markFailure && stillCurrent()) await this.outbox.markFailed(operation, e);
+                    throw e;
+                }
+            });
         }
     }
 
@@ -1201,8 +1216,6 @@ export class TaskSyncService {
             method: "POST"
         } as any);
         if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
-        task.status = 2;
-        ensureTaskCompletedTime(task);
     }
 
     private async readResponseText(res: { text?: () => Promise<string> }): Promise<string> {
@@ -1385,27 +1398,25 @@ export class TaskSyncService {
         return newTask;
     }
 
-    async toggleTaskInDidaList(task: DidaTask, trackPending = true, markFailure = trackPending) {
+    async toggleTaskInDidaList(task: DidaTask, trackPending = true, markFailure = trackPending, expected?: PendingSyncOperation) {
         if (!task.didaId) return;
         if (task.status !== 2) {
-            await this.updateTaskInDidaList(task, trackPending, true, true, undefined, markFailure);
+            await this.updateTaskInDidaList(task, trackPending, true, true, undefined, markFailure, expected);
             return;
         }
-        const operation = trackPending ? await this.queueOperation(task, "complete") : this.getPendingOperation(task);
-        try {
-            const projectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
+        const operation = trackPending ? await this.queueOperation(task, "complete") : expected ?? this.getPendingOperation(task);
+        await this.serializeTaskWrite(task.didaId, async () => {
             if (this.getPendingOperation(task) !== operation) return;
-            const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl(`/project/${projectId}/task/${task.didaId}/complete`), {
-                method: "POST"
-            } as any);
-            if (!res.ok) throw new Error(this.plugin.t("error.completeTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
-            if (operation) await this.clearOperation(task, operation);
-        } catch (error) {
-            if (operation && markFailure && this.getPendingOperation(task) === operation) {
-                await this.outbox.markFailed(operation, error);
+            try {
+                await this.completeTaskInDida(task);
+                if (operation) await this.clearOperation(task, operation);
+            } catch (error) {
+                if (operation && markFailure && this.getPendingOperation(task) === operation) {
+                    await this.outbox.markFailed(operation, error);
+                }
+                throw error;
             }
-            throw error;
-        }
+        });
     }
 
     dispose() {

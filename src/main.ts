@@ -2306,15 +2306,16 @@ export default class DidaSyncPlugin extends Plugin {
         return this.syncManager.toggleTaskInDidaList(task);
     }
 
-    async syncTaskToDidaListInBackground(task: DidaTask) {
+    async syncTaskToDidaListInBackground(task: DidaTask, statusOnly = false) {
         if (task.didaId) {
-            await this.syncManager.queueOperation(task, task.status === 2 ? "complete" : "upsert");
+            const complete = statusOnly && task.status === 2;
+            const operation = await this.syncManager.queueOperation(task, complete ? "complete" : "upsert");
             if (!this.settings.accessToken) return;
             try {
-                if (task.status === 2) await this.syncManager.toggleTaskInDidaList(task, false, true);
-                else await this.syncManager.updateTaskInDidaList(task, false, true, true, undefined, true);
-            } catch (e) {
-                // The request already recorded failure on its own queue entry.
+                if (complete) await this.syncManager.toggleTaskInDidaList(task, false, true, operation);
+                else await this.syncManager.updateTaskInDidaList(task, false, true, true, undefined, true, operation);
+            } catch {
+                // The sync service records the failure on the operation that sent the request.
             }
         }
     }
@@ -2672,7 +2673,7 @@ export default class DidaSyncPlugin extends Plugin {
         this.refreshTaskView();
         await Promise.all([
             this.nativeTaskSyncManager.projectStatuses(new Map([[id, status]])),
-            this.syncTaskToDidaListInBackground(task)
+            this.syncTaskToDidaListInBackground(task, true)
         ]);
     }
     private emitLocalTaskStatusChange(task: DidaTask, wasCompleted: boolean) {

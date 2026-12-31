@@ -90,8 +90,66 @@ async function testQueuedEditSurvivesOlderSuccessfulUpdate() {
     assert.equal(reopen.attempts, 0, "an older failure must not put the new edit into backoff");
 }
 
+async function testCompletionAndEditsShareRemoteOrder() {
+    const task = { id: "local", didaId: "remote", projectId: "p1", title: "Checklist", status: 2,
+        items: [{ id: "item", title: "Edited after completion", status: 0 }] };
+    let release!: () => void;
+    let started!: () => void;
+    const inFlight = new Promise<void>(resolve => { started = resolve; });
+    const allowCompletion = new Promise<void>(resolve => { release = resolve; });
+    const writes: Array<string | { items: unknown; status?: number }> = [];
+    let status = 0;
+    const plugin = withTestTranslator({
+        settings: { tasks: [task], pendingSyncOperations: [] as any[] },
+        getUserTimeZone: () => "UTC",
+        async saveSettings() {},
+        apiClient: {
+            buildApiUrl,
+            async makeAuthenticatedRequest(url: string, options: any) {
+                if (url.endsWith("/complete")) {
+                    writes.push("complete");
+                    started();
+                    await allowCompletion;
+                    status = 2;
+                } else if (url.endsWith("/task")) {
+                    throw new Error("inbox lookup failed");
+                } else {
+                    const payload = JSON.parse(options.body);
+                    writes.push({ items: payload.items, status: payload.status });
+                    if (payload.status !== undefined) status = payload.status;
+                }
+                return { ok: true, json: async () => ({}) };
+            }
+        }
+    });
+    const manager = new SyncManager(plugin);
+    const completion = manager.toggleTaskInDidaList(task);
+    await inFlight;
+    task.status = 0;
+    const reopening = manager.toggleTaskInDidaList(task);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, ["complete"], "reopen must wait for the completion write");
+    release();
+    await Promise.all([completion, reopening]);
+    assert.equal(status, 0);
+    assert.deepEqual(plugin.settings.pendingSyncOperations, []);
+
+    task.status = 2;
+    const edit = await manager.queueOperation(task, "upsert");
+    await manager.updateTaskInDidaList(task, false, true, true, undefined, true, edit);
+    assert.deepEqual(writes.slice(-2), [{ items: task.items, status: undefined }, "complete"]);
+
+    task.status = 0;
+    task.projectId = "inbox";
+    const pending = await manager.queueOperation(task, "upsert");
+    await assert.rejects(manager.updateTaskInDidaList(task, false, true, true, undefined, true, pending), /inbox lookup failed/);
+    assert.equal(pending.attempts, 1);
+    assert.ok(pending.nextRetryAt);
+}
+
 async function run() {
     await testQueuedEditSurvivesOlderSuccessfulUpdate();
+    await testCompletionAndEditsShareRemoteOrder();
     const calls: any[] = [];
     const task: any = {
         id: "local-child",
