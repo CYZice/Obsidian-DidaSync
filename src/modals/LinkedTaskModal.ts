@@ -22,9 +22,29 @@ export class LinkedTaskModal extends Modal {
         this.modalEl.addClass("dida-linked-task");
         this.modalEl.setAttribute("aria-label", plugin.t("linkedTask.edit"));
         this.containerEl.addClass("dida-linked-container");
+        this.scope.register([], "Escape", () => {
+            if (!this.picker?.popup.container) return;
+            this.picker.close();
+            return false;
+        });
         const header = contentEl.createDiv("dida-task-detail-header");
         const title = detailField(header, task.title,
             plugin.t("taskView.detailTitlePlaceholder"), true);
+        if (task.didaId) {
+            const id = task.didaId;
+            void plugin.findFilesWithDidaId(id).then(files => {
+                if (!files.length || !header.isConnected) return;
+                const note = header.createEl("button", {
+                    cls: "clickable-icon",
+                    attr: { "aria-label": plugin.t("taskActions.openNote") }
+                });
+                setIcon(note, "file-text");
+                note.onclick = () => {
+                    this.close();
+                    void plugin.jumpToDidaIdInFile(id);
+                };
+            }).catch(console.warn);
+        }
         const sidebar = header.createEl("button", {
             cls: "clickable-icon dida-linked-sidebar",
             attr: { "aria-label": plugin.t("linkedTask.sidebar") }
@@ -54,7 +74,9 @@ export class LinkedTaskModal extends Modal {
                 renderDetailDate(plugin, date, schedule, task.status);
             }, date, plugin, null, {
                 initialSchedule: schedule || task,
-                scopeElement: this.containerEl
+                scopeElement: this.containerEl,
+                popupClass: "dida-linked-date-popup",
+                withOverlay: false
             });
             this.picker.open();
         };

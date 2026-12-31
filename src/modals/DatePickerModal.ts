@@ -56,7 +56,8 @@ export class DatePickerModal {
                 isAllDay: this.dateOnly ? true : (hasExplicitSchedule(pickerSchedule) && typeof pickerSchedule?.isAllDay === "boolean" ? pickerSchedule.isAllDay : true),
                 repeatFlag: pickerSchedule?.repeatFlag || null,
                 isScheduled: hasTaskSchedule || !!fallbackCurrentSchedule,
-                dateOnly: this.dateOnly
+                dateOnly: this.dateOnly,
+                compact: container.hasClass("dida-linked-date-popup")
             });
             picker.render(container);
             picker.renderActions(container, {

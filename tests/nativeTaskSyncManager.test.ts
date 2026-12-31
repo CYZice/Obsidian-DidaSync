@@ -204,6 +204,16 @@ async function run() {
     manager.plugin.app.vault.process = processFile;
     assert.equal(await manager.projectTasks(batch), 1);
     assert.match(texts.get(notes[1])!, /Retry/);
+    assert.ok((await manager.links.find(new Set(["abc123"]))).includes(notes[1]), "placement projection preserves reference identity");
+    assert.equal(await manager.unlinkFromFile("abc123", notes[1]), 1);
+    manager.links.invalidate(notes[1]);
+    assert.doesNotMatch(texts.get(notes[1])!, /didaId=abc123/);
+    assert.match(texts.get(notes[1])!, /- \[ \] Retry/);
+    assert.equal((await manager.links.find(new Set(["abc123"]))).length, 2, "unlink only removes the selected file from lookup");
+    // Restore fixture for the cache/invalidation assertions below.
+    texts.set(notes[1], "> " + link);
+    manager.links.invalidate(notes[1]);
+    await manager.links.entries();
     const priorReads = reads;
     assert.equal((await manager.links.find(new Set(["abc123"]))).length, 3);
     assert.equal(reads, priorReads);

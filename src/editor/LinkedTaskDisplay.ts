@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { Prec, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
-import { editorLivePreviewField, Platform, setIcon } from "obsidian";
+import { editorLivePreviewField, MarkdownPostProcessorContext, Platform, setIcon } from "obsidian";
 import type DidaSyncPlugin from "../main";
 import type { LinkedField } from "../modals/LinkedTaskModal";
 import { DIDA_LINK_RE, tasksRepeatToRRule } from "../taskLineFormat";
@@ -85,7 +85,7 @@ function decorations(view: EditorView, plugin: DidaSyncPlugin) {
             pos = line.to + 1;
             if (line.from === last || !line.text.includes("obsidian://dida-task")) continue;
             last = line.from;
-            if (!/^(?:\s*>\s*)*\s*-\s+\[[ xX]\]\s/.test(line.text)) continue;
+            if (!/^(?:\s*>\s*)*\s*[-+*]\s+\[[ xX]\]\s/.test(line.text)) continue;
             const match = DIDA_LINK_RE.exec(line.text);
             if (!match) continue;
             const from = line.from + match.index;
@@ -114,7 +114,24 @@ export function linkedTaskDisplay(plugin: DidaSyncPlugin) {
     }), { decorations: value => value.decorations }));
 }
 
-export function renderLinkedTasks(container: HTMLElement, plugin: DidaSyncPlugin) {
+export function renderLinkedTasks(container: HTMLElement, plugin: DidaSyncPlugin, context?: MarkdownPostProcessorContext) {
+    let projects: Map<string, string[]> | undefined;
+    const projectFromSource = (id: string) => {
+        if (!projects) {
+            projects = new Map();
+            const section = context?.getSectionInfo(container);
+            for (const line of section?.text.split("\n").slice(section.lineStart, section.lineEnd + 1) ?? []) {
+                const link = DIDA_LINK_RE.exec(line);
+                if (!link) continue;
+                const label = suffixTokens(line.slice(link.index + link[0].length)).tokens.find(token => token[7])?.[7];
+                if (!label) continue;
+                const labels = projects.get(link[1]) || [];
+                labels.push(label);
+                projects.set(link[1], labels);
+            }
+        }
+        return projects.get(id)?.shift();
+    };
     container.querySelectorAll<HTMLAnchorElement>('li.task-list-item a[href^="obsidian://dida-task?didaId="]').forEach(link => {
         const id = new URL(link.href).searchParams.get("didaId");
         if (!id || !link.textContent?.includes("Dida")) return;
@@ -130,32 +147,51 @@ export function renderLinkedTasks(container: HTMLElement, plugin: DidaSyncPlugin
             const foot = ref.querySelector<HTMLAnchorElement>("a[data-footref^='[inline']");
             if (foot) {
                 group.dataset.projectRef = foot.hash.slice(1);
-                const note = group.ownerDocument.getElementById(group.dataset.projectRef);
-                if (note && group.closest(".markdown-preview-view, .markdown-rendered")?.contains(note)) {
-                    renderProject(group, note, plugin);
+                const project = projectFromSource(id);
+                if (project) {
+                    addChip(group, plugin, "folder", project, "project", project);
+                    group.dataset.projectRendered = "true";
+                    ref.classList.add("dida-inline-footnote");
                 }
             }
         }
     });
-    const notes = container.querySelectorAll<HTMLElement>(".footnotes li[id]");
+    const anchor = container.matches(".footnotes") ? container
+        : container.querySelector<HTMLElement>(".footnotes, .dida-inline-task[data-project-ref]");
+    if (!anchor) return;
+    // Sections and footnotes can be attached separately by the reading renderer.
+    const resolve = () => anchor.ownerDocument.defaultView?.requestAnimationFrame(() => {
+        if (anchor.isConnected) resolveProjectFootnotes(anchor, plugin);
+    });
+    if (anchor.isConnected) resolve();
+    else anchor.onNodeInserted(resolve, true);
+}
+
+function resolveProjectFootnotes(container: HTMLElement, plugin: DidaSyncPlugin) {
+    const root = container.closest(".markdown-preview-view")
+        ?? container.closest(".cm-callout, .markdown-rendered") ?? container;
+    const notes = root.querySelectorAll<HTMLElement>(".footnotes li[id]");
     if (!notes.length) return;
-    const root = container.closest(".markdown-preview-view, .markdown-rendered");
-    const groups = new Map<string, HTMLElement>();
-    root?.querySelectorAll<HTMLElement>(".dida-inline-task[data-project-ref]").forEach(group =>
-        groups.set(group.dataset.projectRef!, group));
+    const groups = new Map<string, HTMLElement[]>();
+    root.querySelectorAll<HTMLElement>(".dida-inline-task[data-project-ref]").forEach(group => {
+        const ref = group.dataset.projectRef!;
+        const matches = groups.get(ref) || [];
+        matches.push(group);
+        groups.set(ref, matches);
+    });
     if (!groups.size) return;
     notes.forEach((note, index) => {
-        const group = groups.get(note.id);
-        if (group) renderProject(group, note, plugin);
+        const matches = groups.get(note.id);
+        if (matches) matches.forEach(group => renderProject(group, note, plugin));
         // Obsidian numbers references before we hide generated footnotes.
-        else note.setAttribute("value", String(index + 1));
+        else if (!note.classList.contains("dida-inline-footnote")) note.setAttribute("value", String(index + 1));
     });
 }
 
 function renderProject(group: HTMLElement, note: HTMLElement, plugin: DidaSyncPlugin) {
     const label = note.textContent?.replace(/↩︎?\s*$/, "").trim();
     if (!label) return;
-    addChip(group, plugin, "folder", label, "project", label);
+    if (!group.dataset.projectRendered) addChip(group, plugin, "folder", label, "project", label);
     group.nextElementSibling?.classList.add("dida-inline-footnote");
     note.classList.add("dida-inline-footnote");
     delete group.dataset.projectRef;

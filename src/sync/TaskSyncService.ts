@@ -942,7 +942,7 @@ export class TaskSyncService {
 
             const nativeCount = missingTaskVerificationSucceeded
                 ? await this.markCompletedNativeTasksWithLinks(tasks, transitions)
-                : 0;
+                : transitions.size ? await this.plugin.nativeTaskSyncManager.projectStatuses(transitions) : 0;
             result.cleanupPerformed = missingTaskVerificationSucceeded;
             if (updatedCount > 0 || clearedNotePendingCount > 0 || deletedCount > 0 || extraCount > 0 || nativeCount > 0) {
                 this.plugin.refreshTaskView();

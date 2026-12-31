@@ -17,6 +17,7 @@ import { CompactRepeatSettings } from "./CompactRepeatSettings";
 
 export interface TaskSchedulePickerOptions extends TaskScheduleStateOptions {
     dateOnly?: boolean;
+    compact?: boolean;
     plugin?: DidaSyncPlugin | null;
 }
 
@@ -44,6 +45,7 @@ export class ScopedPopup {
     outsidePointerHandler: ((event: PointerEvent) => void) | null = null;
     windowBlurHandler: (() => void) | null = null;
     visibilityHandler: (() => void) | null = null;
+    private resizeObserver?: ResizeObserver;
     extraClass: string;
     withOverlay: boolean;
 
@@ -62,6 +64,10 @@ export class ScopedPopup {
         try {
             render(this.container);
             this.position();
+            if (this.extraClass === "dida-linked-date-popup") {
+                this.resizeObserver = new ResizeObserver(() => this.position());
+                this.resizeObserver.observe(this.container);
+            }
             if (this.overlay) this.overlay.onclick = () => this.close();
             this.container.onclick = event => event.stopPropagation();
             this.escapeHandler = event => {
@@ -133,6 +139,8 @@ export class ScopedPopup {
     }
 
     close(): void {
+        this.resizeObserver?.disconnect();
+        this.resizeObserver = undefined;
         CompactRepeatSettings.activeWithin(this.container)?.close();
         if (this.escapeHandler) document.removeEventListener("keydown", this.escapeHandler, true);
         if (this.outsidePointerHandler) document.removeEventListener("pointerdown", this.outsidePointerHandler, true);
@@ -160,6 +168,7 @@ export class TaskSchedulePicker {
     plugin: DidaSyncPlugin | null;
     state: TaskScheduleState;
     dateOnly: boolean;
+    private compact: boolean;
     root: HTMLElement | null = null;
     calendar: HTMLElement | null = null;
     modeSwitch: HTMLElement | null = null;
@@ -173,6 +182,7 @@ export class TaskSchedulePicker {
         this.plugin = options.plugin || null;
         this.state = createTaskScheduleState(options);
         this.dateOnly = options.dateOnly === true;
+        this.compact = options.compact === true;
         if (this.dateOnly) this.state.isAllDay = true;
     }
 
@@ -290,7 +300,9 @@ export class TaskSchedulePicker {
         cursor.setDate(1 - first.getDay());
         const today = new Date();
         today.setHours(0, 0, 0, 0);
-        for (let index = 0; index < 42; index++) {
+        const daysInMonth = new Date(this.state.displayYear, this.state.displayMonth + 1, 0).getDate();
+        const cellCount = this.compact ? Math.ceil((first.getDay() + daysInMonth) / 7) * 7 : 42;
+        for (let index = 0; index < cellCount; index++) {
             const date = new Date(cursor);
             date.setDate(cursor.getDate() + index);
             date.setHours(0, 0, 0, 0);
@@ -327,6 +339,15 @@ export class TaskSchedulePicker {
 
         // 主要动作：清除（描边）+ 确定（实心强调色）
         const mainRow = footer.createDiv("dida-task-schedule-main");
+        const today = () => {
+            this.state.selectedDate = new Date();
+            this.state.selectedDate.setHours(0, 0, 0, 0);
+            this.state.displayYear = this.state.selectedDate.getFullYear();
+            this.state.displayMonth = this.state.selectedDate.getMonth();
+            this.state.isScheduled = true;
+            this.updateVisibility();
+        };
+        if (this.compact) mainRow.createEl("button", { text: this.t("schedule.today") }).onclick = today;
         const clearButton = mainRow.createEl("button", { text: this.t("schedule.clear"), cls: "dida-task-schedule-clear" });
         clearButton.onclick = () => {
             clearTaskSchedule(this.state);
@@ -345,16 +366,9 @@ export class TaskSchedulePicker {
         };
 
         // 次要动作：今天 / 取消（低调文字按钮）
+        if (this.compact) return;
         const extraRow = footer.createDiv("dida-task-schedule-extra");
-        const todayButton = extraRow.createEl("button", { text: this.t("schedule.today") });
-        todayButton.onclick = () => {
-            this.state.selectedDate = new Date();
-            this.state.selectedDate.setHours(0, 0, 0, 0);
-            this.state.displayYear = this.state.selectedDate.getFullYear();
-            this.state.displayMonth = this.state.selectedDate.getMonth();
-            this.state.isScheduled = true;
-            this.updateVisibility();
-        };
+        extraRow.createEl("button", { text: this.t("schedule.today") }).onclick = today;
         extraRow.createEl("button", { text: this.t("common.cancel") }).onclick = actions.onCancel;
     }
 }
