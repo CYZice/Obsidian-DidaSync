@@ -1,14 +1,28 @@
 import assert from "node:assert/strict";
 import {
+    collectBlockRows,
     DIDASYNC_BLOCK_END_MARKER,
     DIDASYNC_BLOCK_START_MARKER,
     insertDidaSyncBlock,
     parseDidaSyncBlocks,
     parseDidaSyncBlockConfig,
+    refreshBlockRows,
     replaceDidaSyncBlockContent,
     replaceDidaSyncBlockDeclaration,
     serializeDidaSyncBlockConfig
 } from "../src/taskNoteBlock";
+
+{
+    const oldRow = "> - [ ] Expired [Dida](obsidian://dida-task?didaId=expired)";
+    const lines = ['> [!didasync] {"range":"today"}', `> ${DIDASYNC_BLOCK_START_MARKER}`,
+        oldRow, `> ${DIDASYNC_BLOCK_END_MARKER}`];
+    const [legacy] = parseDidaSyncBlocks(lines);
+    const migrated = replaceDidaSyncBlockDeclaration(lines, legacy, "> [!didasync]", { ...legacy.config, blockId: "new-id" });
+    const [block] = parseDidaSyncBlocks(migrated);
+    const { owned, keep } = collectBlockRows(migrated, block);
+    assert.deepEqual([...owned], ["expired"]);
+    assert.ok(!refreshBlockRows(migrated, block, [], keep).includes(oldRow));
+}
 
 {
     const config = { range: "all", projects: [], tags: ["one", "two"], titleRegex: "^Read", includeCompleted: false };

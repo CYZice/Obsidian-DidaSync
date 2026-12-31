@@ -1,12 +1,13 @@
 import { cardTexts, openBoards } from "../editor/CanvasTasks";
 import type { App, TFile } from "obsidian";
-import { splitTaskLinks } from "../taskNoteBlock";
+import { maskMarkdownCode, splitTaskLinks } from "../taskNoteBlock";
 
 type Links = { manual: Set<string>; generated: Set<string>; note: boolean };
 
 export function linkedIds(content: string) {
     const ids = new Set<string>();
-    for (const match of content.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g)) {
+    if (!content.includes("obsidian://dida-task?")) return ids;
+    for (const match of maskMarkdownCode(content).matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g)) {
         try { ids.add(decodeURIComponent(match[1])); } catch { continue; }
     }
     return ids;
@@ -63,9 +64,9 @@ export class TaskLinkIndex {
             const note = content.startsWith("---") && content.includes("didaNoteId");
             if (!note && !content.includes("obsidian://dida-task?")) continue;
             const { manualContent, generated } = cards
-                ? { manualContent: cards.join("\n"), generated: new Set<string>() }
+                ? { manualContent: "", generated: new Set<string>() }
                 : splitTaskLinks(content, header);
-            const manual = linkedIds(manualContent);
+            const manual = cards ? new Set(cards.flatMap(card => [...linkedIds(card)])) : linkedIds(manualContent);
             this.files.set(file, { manual, generated, note });
             for (const id of [...manual, ...generated]) {
                 const references = this.byId.get(id) || new Set<TFile>();

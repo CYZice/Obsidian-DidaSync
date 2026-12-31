@@ -210,6 +210,21 @@ async function run() {
     assert.doesNotMatch(texts.get(notes[1])!, /didaId=abc123/);
     assert.match(texts.get(notes[1])!, /- \[ \] Retry/);
     assert.equal((await manager.links.find(new Set(["abc123"]))).length, 2, "unlink only removes the selected file from lookup");
+    const inlineLink = "[Dida](obsidian://dida-task?didaId=abc123)";
+    const samples = ["```md", link, "```", "> ~~~md", "> " + link, "> ~~~", "`" + inlineLink + "`",
+        "Example: ``" + inlineLink + "\ncontinued``"];
+    texts.set(notes[1], [link, "See " + inlineLink, ...samples].join("\r\n"));
+    assert.equal(await manager.unlinkFromFile("abc123", notes[1]), 2);
+    assert.equal(texts.get(notes[1]), ["- [ ] Draft #work 🗑️", "See Dida", ...samples].join("\r\n"));
+    manager.links.invalidate(notes[1]);
+    assert.ok(!(await manager.links.find(new Set(["abc123"]))).includes(notes[1]), "code is not a live reference");
+
+    const otherLink = "- [ ] Keep generated [Dida](obsidian://dida-task?didaId=other123)";
+    texts.set(notes[1], ['> [!didasync] {"range":"today"}', "> <!-- didasync:start -->",
+        "> " + link, "> " + otherLink, "> <!-- didasync:end -->"].join("\n"));
+    assert.equal(await manager.unlinkFromFile("abc123", notes[1]), 1);
+    assert.match(texts.get(notes[1])!, /^> \[!didasync\]\n> <!-- didasync:config .*"excludedIds":\["abc123"\]/);
+    assert.match(texts.get(notes[1])!, /<!-- didasync:generated other123 -->/);
     // Restore fixture for the cache/invalidation assertions below.
     texts.set(notes[1], "> " + link);
     manager.links.invalidate(notes[1]);

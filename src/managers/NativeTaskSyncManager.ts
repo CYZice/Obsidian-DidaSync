@@ -1,4 +1,4 @@
-import { collectBlockRows, parseDidaSyncBlocks, replaceDidaSyncBlockDeclaration, taskLinkId } from "../taskNoteBlock";
+import { collectBlockRows, maskMarkdownCode, parseDidaSyncBlocks, replaceDidaSyncBlockDeclaration, taskLinkId } from "../taskNoteBlock";
 import { cardTexts, updateCards } from "../editor/CanvasTasks";
 import DidaSyncPlugin from "../main";
 import type { TFile } from "obsidian";
@@ -161,7 +161,7 @@ export class NativeTaskSyncManager {
         const eol = content.includes("\r\n") ? "\r\n" : "\n";
         const lines = content.split(eol);
         const changes = [];
-        for (const row of this.detectNativeTasks(content, file.path)) {
+        for (const row of detach ? [] : this.detectNativeTasks(content, file.path)) {
             if (!row.didaId) continue;
             const update = updates.get(row.didaId);
             if (update === undefined) continue;
@@ -174,7 +174,7 @@ export class NativeTaskSyncManager {
             if (checkbox) {
                 text = update === 2 ? "x" : " ";
             } else if (update?.didaId === null) {
-                text = detach ? formatTaskLine(line.slice(0, end), { didaId: null, disconnected: true }, this.plugin.t("common.untitledTask")) : line.slice(0, end).replace(/[ \t]*\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+\)/, "");
+                text = line.slice(0, end).replace(/[ \t]*\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+\)/, "");
             } else {
                 const metadata = update ? { ...update } : { didaId: null, disconnected: true };
                 if (!line.includes("^[")) delete metadata.projectName;
@@ -185,12 +185,25 @@ export class NativeTaskSyncManager {
             changes.push({ from: { line: row.lineNumber, ch: start }, to: { line: row.lineNumber, ch: end }, text });
         }
         if (detach) {
-            // The index includes inline references as well as synchronized checkboxes.
+            const searchable = maskMarkdownCode(content).split(eol);
             for (let index = 0; index < lines.length; index++) {
-                const text = lines[index].replace(/\[([^\]]*)\]\(obsidian:\/\/dida-task\?didaId=([^)&\s]+)\)/g,
-                    (link, label: string, id: string) => updates.has(id) ? label.replace(/^@@/, "") : link);
-                if (text === lines[index]) continue;
-                changes.push({ from: { line: index, ch: 0 }, to: { line: index, ch: lines[index].length }, text });
+                const original = lines[index];
+                let text = original;
+                let disconnected = false;
+                for (const match of [...searchable[index].matchAll(/\[([^\]]*)\]\(obsidian:\/\/dida-task\?didaId=([^)&\s]+)\)/g)].reverse()) {
+                    let id: string;
+                    try { id = decodeURIComponent(match[2]); } catch { continue; }
+                    if (!updates.has(id)) continue;
+                    const offset = match.index!;
+                    const label = original.slice(offset + 1, offset + 1 + match[1].length);
+                    const taskLink = /Dida/.test(label) && /^\s*(?:>\s*)*-\s*\[[ xX]\]\s/.test(original);
+                    const prefix = text.slice(0, offset);
+                    text = (taskLink ? prefix.trimEnd() : prefix + label.replace(/^@@/, "")) + text.slice(offset + match[0].length);
+                    disconnected ||= taskLink;
+                }
+                if (text === original) continue;
+                if (disconnected) text = text.replace(/(\s+\^[\w-]+)?\s*$/, " 🗑️$1");
+                changes.push({ from: { line: index, ch: 0 }, to: { line: index, ch: original.length }, text });
                 lines[index] = text;
             }
         }
@@ -202,7 +215,8 @@ export class NativeTaskSyncManager {
                 const { ownedLines } = collectBlockRows(original, block);
                 const ids = [...ownedLines].map(index => taskLinkId(original[index])).filter(id => id && updates.has(id)) as string[];
                 if (!ids.length) continue;
-                const next = replaceDidaSyncBlockDeclaration(lines, block, original[block.lineIndex].trimEnd(),
+                const header = block.hiddenConfig ? original[block.lineIndex] : original[block.lineIndex].split("{", 1)[0];
+                const next = replaceDidaSyncBlockDeclaration(lines, block, header,
                     { ...block.config, excludedIds: [...new Set([...(block.config.excludedIds || []), ...ids])] });
                 lines.splice(0, lines.length, ...next);
             }

@@ -88,6 +88,58 @@ export function taskLinkId(line: string): string | undefined {
     return line.match(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/)?.[1];
 }
 
+/** Keep offsets intact so an edit can be applied to the original Markdown. */
+export function maskMarkdownCode(content: string): string {
+    const lines = content.split("\n");
+    let fence = "";
+    let start = 0;
+    const maskSpans = (end: number) => {
+        const text = lines.slice(start, end).join("\n");
+        const runs = [...text.matchAll(/`+/g)];
+        const nextRun: Array<number | undefined> = [];
+        const lastByLength = new Map<number, number>();
+        for (let i = runs.length - 1; i >= 0; i--) {
+            const length = runs[i][0].length;
+            nextRun[i] = lastByLength.get(length);
+            lastByLength.set(length, i);
+        }
+        const parts: string[] = [];
+        let copied = 0;
+        for (let i = 0; i < runs.length; i++) {
+            const open = runs[i];
+            const close = nextRun[i];
+            if (close === undefined) continue;
+            const next = runs[close].index! + open[0].length;
+            parts.push(text.slice(copied, open.index), text.slice(open.index, next).replace(/[^\r\n]/g, " "));
+            copied = next;
+            i = close;
+        }
+        if (copied) {
+            parts.push(text.slice(copied));
+            parts.join("").split("\n").forEach((line, index) => { lines[start + index] = line; });
+        }
+    };
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const marker = line.match(/^\s*(?:>\s*)*(`{3,}|~{3,})/);
+        if (fence || marker) {
+            if (!fence) {
+                maskSpans(i);
+                fence = marker![1];
+            } else if (marker?.[1].startsWith(fence) && !line.slice(marker[0].length).trim()) {
+                fence = "";
+                start = i + 1;
+            }
+            lines[i] = line.replace(/[^\r]/g, " ");
+        } else if (!line.replace(/>/g, "").trim()) {
+            maskSpans(i);
+            start = i + 1;
+        }
+    }
+    if (!fence) maskSpans(lines.length);
+    return lines.join("\n");
+}
+
 // Only rows recorded by the last refresh belong to the filter. A pasted
 // checkbox between the markers is still the user's, even if it has a link.
 export function collectBlockRows(lines: string[], block: ParsedDidaSyncBlock) {
@@ -205,6 +257,10 @@ export function replaceDidaSyncBlockDeclaration(
 ): string[] {
     const next = [...lines];
     const nextIsCallout = header.trim().startsWith(">");
+    const legacyOwned = !block.hiddenConfig && block.startMarkerIndex >= 0 && block.endMarkerIndex >= 0 &&
+        !unquoteManagedLine(lines[block.startMarkerIndex + 1], block.isCallout).startsWith("<!-- didasync:generated ")
+        ? collectBlockRows(lines, block).owned
+        : undefined;
     if (
         block.isCallout !== nextIsCallout &&
         block.startMarkerIndex !== -1 &&
@@ -214,6 +270,9 @@ export function replaceDidaSyncBlockDeclaration(
         for (let i = block.startMarkerIndex; i <= block.endMarkerIndex; i++) {
             next[i] = quoteManagedLine(unquoteManagedLine(next[i], block.isCallout), nextIsCallout);
         }
+    }
+    if (legacyOwned?.size) {
+        next.splice(block.startMarkerIndex + 1, 0, generatedMarker([...legacyOwned], nextIsCallout));
     }
     next.splice(block.lineIndex, block.hiddenConfig ? 2 : 1, ...buildDidaSyncBlockDeclaration(header, config).split("\n"));
     return next;
