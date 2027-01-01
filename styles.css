@@ -2094,6 +2094,7 @@ button.dida-task-count-base:focus-visible {
 
 .dida-task-detail-title-input {
     width: 100%;
+    height: var(--dida-task-detail-height, auto);
     min-width: 0;
     min-height: 24px;
     border: none !important;
@@ -2266,6 +2267,7 @@ button.dida-task-count-base:focus-visible {
 
 .dida-task-detail-textarea {
     width: 100%;
+    height: var(--dida-task-detail-height, auto);
     min-height: 64px;
     resize: none;
     border: none !important;
@@ -2286,6 +2288,11 @@ button.dida-task-count-base:focus-visible {
 
 .dida-task-details > .dida-task-detail-content > .dida-task-detail-textarea {
     min-height: 34px;
+}
+
+.dida-task-details .dida-task-detail-title-input,
+.dida-task-details .dida-task-detail-textarea {
+    field-sizing: content;
 }
 
 .dida-task-details .dida-task-detail-title-input:focus-visible,

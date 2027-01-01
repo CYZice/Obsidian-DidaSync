@@ -12,12 +12,11 @@ export function detailField(parent: HTMLElement, value: string, placeholder: str
     const win = field.ownerDocument.defaultView;
     const inline = !!field.closest(".dida-task-details");
     if (inline && CSS.supports("field-sizing", "content")) {
-        field.style.setProperty("field-sizing", "content");
         return field;
     }
     const grow = () => {
-        field.style.height = "auto";
-        field.style.height = field.scrollHeight + "px";
+        field.setCssProps({ "--dida-task-detail-height": "" });
+        field.setCssProps({ "--dida-task-detail-height": field.scrollHeight + "px" });
     };
     field.addEventListener("input", grow);
     win?.requestAnimationFrame(grow);
