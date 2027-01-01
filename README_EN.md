@@ -32,10 +32,10 @@
 
 ## Product Overview
 
-| Task Sidebar | Time Block View |
+| Task List | Day Timeline |
 |:--:|:--:|
-| ![Task sidebar with projects and expanded subtasks](./assets/readme/en/task-sidebar.png) | ![Daily time blocks for the same tasks](./assets/readme/en/time-block.png) |
-| Organize projects and subtasks. | Schedule tasks on the daily timeline. |
+| ![Task list filtered to Today with an expanded subtask](./assets/readme/en/task-sidebar.png) | ![Day timeline with an all-day task above overlapping time blocks](./assets/readme/en/time-block.png) |
+| Filter by date and expand subtasks. | See all-day tasks and scheduled time blocks together. |
 
 ## Core Capabilities
 
@@ -86,6 +86,10 @@ Legacy inline configurations still support manual refresh. Editing and saving on
 Week, Month, and Year show top-level tasks. Select a task in Week or Month, then use its subtask count to expand its children. In Month, select **+N** to see the day's full list of top-level tasks when they don't fit in the cell. In Year, turn on **Show completed** to include finished tasks, then hover over a highlighted date to see the counts.
 
 ![December calendar with scheduled and completed tasks](./assets/readme/en/month.png)
+
+Open a task from the month grid to edit it or jump to its linked note. Note links stay in the task details, leaving room for titles in the grid.
+
+![Task details opened from the month calendar, showing checklist items, the due time, and the linked note](./assets/readme/en/month-task-detail.png)
 
 ![Year calendar highlighting days with tasks](./assets/readme/en/year.png)
 
